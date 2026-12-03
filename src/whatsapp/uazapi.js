@@ -162,18 +162,23 @@ export function createUazapiDriver({ db, config, log = () => {}, fetchImpl = fet
      * Pega as `conversas` mais recentes (sem grupos nem o número da dona) e as últimas `porConversa` mensagens de cada.
      * Conversas que ainda não existiam entram como já lidas (exceto as que a Uazapi marca como não lidas).
      */
-    async importHistory({ conversas = 40, porConversa = 60 } = {}) {
+    async importHistory({ conversas = 40, porConversa = 60, desdeDias = 0 } = {}) {
       if (importing) throw new Error('Já estou importando');
       importing = true;
       try {
-        const maxChats = Math.min(Math.max(Math.trunc(conversas) || 40, 1), 200);
-        const per = Math.min(Math.max(Math.trunc(porConversa) || 60, 5), 200);
+        // desdeDias: traz TUDO que for mais novo que N dias (várias páginas por conversa), em vez de um número fixo de mensagens
+        const corte = Number(desdeDias) > 0 ? Date.now() - Number(desdeDias) * 86_400_000 : 0;
+        const msOf = (v) => { const n = Number(v) || 0; return n > 1e12 ? n : n * 1000; };
+        const maxChats = Math.min(Math.max(Math.trunc(conversas) || 40, 1), corte ? 400 : 200);
+        const per = Math.min(Math.max(Math.trunc(porConversa) || 60, 5), corte ? 600 : 200);
+        let fim = false;
         const lista = [];
         let offset = 0;
-        while (lista.length < maxChats) {
+        while (lista.length < maxChats && !fim) {
           const r = await call('POST', '/chat/find', { operator: 'AND', sort: '-wa_lastMsgTimestamp', limit: 50, offset });
           const rows = Array.isArray(r?.chats) ? r.chats : [];
           for (const c of rows) {
+            if (corte && msOf(c.wa_lastMsgTimestamp) < corte) { fim = true; break; } // as conversas vêm da mais recente para a mais antiga
             const id = str(c.wa_chatid);
             if (!id || c.wa_isGroup || !id.endsWith('@s.whatsapp.net')) continue;
             if (hooks.owner?.isOwner({ chatId: id, phone: id.split('@')[0], isGroup: false })) continue;
@@ -186,11 +191,19 @@ export function createUazapiDriver({ db, config, log = () => {}, fetchImpl = fet
         let conversasOk = 0; let lidas = 0; let novas = 0;
         for (const c of lista) {
           const id = c.wa_chatid;
-          let page;
-          try { page = await call('POST', '/message/find', { chatid: id, limit: per }); }
-          catch (e) { log(`importação: ${String(e.message).slice(0, 120)}`); continue; }
+          const achadas = [];
+          try {
+            for (let off = 0, p = 0; p < 12; p++) { // a Uazapi devolve da mais nova para a mais antiga, em páginas
+              const pg = await call('POST', '/message/find', off ? { chatid: id, limit: Math.min(100, per - achadas.length), offset: off } : { chatid: id, limit: corte ? Math.min(100, per) : per });
+              const pagina = Array.isArray(pg?.messages) ? pg.messages : [];
+              achadas.push(...pagina);
+              const maisAntiga = pagina.length ? Math.min(...pagina.map((m) => msOf(m.messageTimestamp ?? m.timestamp))) : 0;
+              if (!corte || !pg?.pagination?.hasMore || !pagina.length || maisAntiga < corte || achadas.length >= per) break;
+              off = Number(pg.pagination.nextOffset) || off + pagina.length;
+            }
+          } catch (e) { log(`importação: ${String(e.message).slice(0, 120)}`); continue; }
           const existia = Boolean(db.getChat(id));
-          const msgs = (Array.isArray(page?.messages) ? page.messages : []).slice().reverse(); // da mais antiga para a mais nova
+          const msgs = achadas.slice().reverse(); // da mais antiga para a mais nova
           for (const m of msgs) {
             const msg = parseWebhook({ EventType: 'messages', message: m }, db.now);
             if (!msg || msg.isGroup) continue;

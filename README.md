@@ -41,6 +41,7 @@ Veja [.env.example](.env.example). As do cérebro têm os mesmos nomes da Kiza:
 | `BACKUP_RETENCAO` | Quantos backups diários do banco manter (padrão 7) |
 | `WA_RESPONDER_SOMENTE` | Número(s) (com DDD, separados por vírgula) para os quais a Kiza responde **sozinha** no WhatsApp, como assistente. Ex.: `11 94259-9240`. Vazio = não responde a ninguém. Clientes e grupos são só lidos (para aprender); qualquer envio a eles passa por aprovação. As mensagens desse número não entram no aprendizado |
 | `RASCUNHOS_AUTO` | `1` = a Kiza prepara sozinha uma resposta para cada cliente que escreve (conversas individuais, mensagens recentes) e a coloca na aba **Aprovações**; nada é enviado sem o seu OK. Padrão: desligado, pois o texto da conversa vai ao provedor de IA. Ajustes: `RASCUNHOS_IGNORAR` (conversas internas), `RASCUNHOS_ESPERA_SEG` (45), `RASCUNHOS_MAX_HORA` (30) |
+| `SYNC_DIAS` / `SYNC_CADA_MIN` | Sincronização automática do histórico (modo Uazapi): ao ligar o servidor traz pelo menos `SYNC_DIAS` dias de conversas (padrão **7**); depois confere o último dia a cada `SYNC_CADA_MIN` minutos (padrão 30) e quando alguém abre o site. Sem precisar clicar em "Importar" |
 | `WA_DRIVER` | `baileys` (padrão) ou `uazapi` |
 
 Não usadas aqui (são de outras partes da Kiza): `CEREBRO_PERFIL`, `DATABASE_PATH` (este app tem banco próprio, para não misturar com o da Kiza), Discord, Mercado Pago, `MC_BRIDGE_TOKEN`, `DESENHO_API_KEY`, `PUBLIC_BASE_URL`, `DIVULGACAO_APROVADORES`.

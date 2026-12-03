@@ -18,12 +18,13 @@ import { chat } from './src/kiza.js';
 import { learnNow, startAutoLearn } from './src/learn.js';
 import { analyzeChat, generateLearnCards } from './src/assist.js';
 import { startBackups } from './src/backup.js';
+import { createSync } from './src/sync.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 /** Monta o app Express. Tudo que toca o mundo externo (WhatsApp, IA, SSW) entra por parâmetro, para poder testar. */
-export function createApp({ config, db, wa, ssw, rastreio = { configured: false }, getChain: getChainOpt, brain = null, owner = null, drafter = null, fetchImpl = fetch, log = () => {} }) {
+export function createApp({ config, db, wa, ssw, rastreio = { configured: false }, getChain: getChainOpt, brain = null, owner = null, drafter = null, sync = null, fetchImpl = fetch, log = () => {} }) {
   const getChain = brain ? brain.getChain : getChainOpt;
   const auth = createAuth({ password: config.appPassword, secret: config.sessionSecret, hours: config.sessionHours, db });
   const tools = createTools({ db, ssw, rastreio });
@@ -61,7 +62,7 @@ export function createApp({ config, db, wa, ssw, rastreio = { configured: false 
 
   api.get('/status', wrap(async (_req, res) => {
     const chain = getChain();
-    res.json({ whatsapp: await wa.status(), ia: brain ? brain.describe() : llm.describeChain(chain), ssw: ssw.configured, rastreio: Boolean(rastreio.configured), responderSomente: owner ? owner.numbers.map(maskNumber) : [], rascunhosAuto: Boolean(drafter?.enabled), stats: db.stats() });
+    res.json({ whatsapp: await wa.status(), ia: brain ? brain.describe() : llm.describeChain(chain), ssw: ssw.configured, rastreio: Boolean(rastreio.configured), responderSomente: owner ? owner.numbers.map(maskNumber) : [], rascunhosAuto: Boolean(drafter?.enabled), stats: db.stats(), sync: sync ? sync.info() : null, armazenamento: config.armazenamento || null });
   }));
 
   api.post('/whatsapp/conectar', wrap(async (_req, res) => res.json(await wa.connect())));
@@ -71,6 +72,8 @@ export function createApp({ config, db, wa, ssw, rastreio = { configured: false 
     res.json({ ok: true });
   }));
 
+  // Chamado quando alguém abre o site: confere o histórico em segundo plano (no máx. a cada poucos minutos). Não bloqueia.
+  api.post('/whatsapp/sincronizar', (_req, res) => res.json({ iniciada: sync ? sync.maybe() : false }));
   api.post('/whatsapp/importar', wrap(async (req, res) => {
     if (typeof wa.importHistory !== 'function') return res.status(400).json({ erro: 'Só existe no modo Uazapi (no modo QR o WhatsApp já envia o histórico sozinho).' });
     try { res.json(await wa.importHistory({ conversas: Number(req.body?.conversas) || 40, porConversa: Number(req.body?.porConversa) || 60 })); }
@@ -328,7 +331,8 @@ async function main() {
   hooks.drafter = drafter;
   log(drafter.enabled ? 'Rascunhos automáticos ligados (a Kiza só prepara; você aprova na aba Aprovações)' : 'Rascunhos automáticos desligados (RASCUNHOS_AUTO=1 liga)');
   log(numbers.length ? `Kiza responde sozinha no WhatsApp só para ${numbers.map(maskNumber).join(', ')}` : 'Kiza não responde sozinha a ninguém no WhatsApp (defina WA_RESPONDER_SOMENTE)');
-  const app = createApp({ config, db, wa, ssw, rastreio, brain, owner, drafter, log });
+  const sync = createSync({ wa, db, log, dias: config.sync.dias, cadaMin: config.sync.cadaMin });
+  const app = createApp({ config, db, wa, ssw, rastreio, brain, owner, drafter, sync, log });
 
   const server = app.listen(config.port, '0.0.0.0', () => log(`no ar na porta ${config.port} (WhatsApp: ${wa.name})`));
   await wa.init().catch((e) => log(`WhatsApp não iniciou: ${e.message}`));
@@ -337,9 +341,11 @@ async function main() {
   brainTimer.unref();
   const stopLearn = startAutoLearn({ db, getChain: brain.getChain, config, log });
   const stopBackup = startBackups({ db, dataDir: config.dataDir, keep: config.backupRetencao, log });
+  const stopSync = sync.start();
+  if (!config.armazenamento.persistente) log('ATENÇÃO: sem Volume na Railway (DATA_DIR fora do volume): o banco é apagado a cada deploy. A sincronização refaz os últimos dias, mas o resto se perde.');
 
   const shutdown = () => {
-    stopLearn(); stopBackup(); clearInterval(brainTimer);
+    stopLearn(); stopBackup(); stopSync(); clearInterval(brainTimer);
     server.close(() => { try { db.raw.close(); } catch { /* já fechado */ } process.exit(0); });
     setTimeout(() => process.exit(0), 5000).unref();
   };

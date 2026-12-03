@@ -10,6 +10,15 @@ export const config = {
   // Na Railway: monte um Volume em /data e defina DATA_DIR=/data (senão perde sessão do WhatsApp e histórico a cada deploy).
   dataDir: path.resolve(env.DATA_DIR || './data'),
   appPassword: env.APP_PASSWORD || '',
+  // Sincronização automática do histórico (Uazapi): ao ligar traz pelo menos `dias` de conversas; depois confere o último dia a cada `cadaMin` minutos.
+  sync: { dias: int(env.SYNC_DIAS, 7), cadaMin: int(env.SYNC_CADA_MIN, 30) },
+  // Na Railway o banco só sobrevive a um novo deploy se houver Volume montado e DATA_DIR dentro dele.
+  armazenamento: (() => {
+    const naRailway = Boolean(env.RAILWAY_ENVIRONMENT_NAME || env.RAILWAY_PROJECT_ID || env.RAILWAY_SERVICE_ID);
+    const vol = env.RAILWAY_VOLUME_MOUNT_PATH ? path.resolve(env.RAILWAY_VOLUME_MOUNT_PATH) : '';
+    const dir = path.resolve(env.DATA_DIR || './data');
+    return { naRailway, persistente: naRailway ? Boolean(vol && (dir === vol || dir.startsWith(vol + path.sep))) : true };
+  })(),
   sessionSecret: env.SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
   sessionSecretFromEnv: Boolean(env.SESSION_SECRET),
   sessionHours: int(env.SESSION_HORAS, 24 * 7),

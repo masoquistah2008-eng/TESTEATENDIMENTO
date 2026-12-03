@@ -62,7 +62,15 @@ button.icon { padding: 4px 9px; font-size: 16px; line-height: 1.2; }
 .side nav button:hover { background: var(--side2); }
 .side nav button.active { background: var(--side2); color: #fff; font-weight: 600; }
 .side nav button.active i { filter: none; }
-.side-foot button { width: 100%; color: var(--side-text); border-color: #324559; }
+.side-foot { display: flex; flex-direction: column; gap: 6px; }
+.side-foot button { width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 10px; color: var(--side-text); border-color: #324559; }
+.side-foot button i { font-style: normal; width: 20px; text-align: center; }
+/* menu recolhido: só os ícones (escolha da pessoa; no celular é sempre assim) */
+.shell.side-mini .side { width: 58px; padding: 12px 6px; }
+.shell.side-mini .side .brand-t, .shell.side-mini .side .ws-t, .shell.side-mini .side nav button span:not(.badge):not(.dot), .shell.side-mini .side-foot button span { display: none; }
+.shell.side-mini .brand, .shell.side-mini .ws { justify-content: center; padding-left: 0; padding-right: 0; }
+.shell.side-mini .side nav button, .shell.side-mini .side-foot button { justify-content: center; padding-left: 0; padding-right: 0; }
+.shell.side-mini .side nav button { position: relative; } .shell.side-mini .side nav .badge, .shell.side-mini .side nav .dot { position: absolute; margin: -14px 0 0 16px; }
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .top { display: flex; align-items: center; gap: 22px; padding: 0 20px; height: 56px; flex: none; background: var(--surface); border-bottom: 1px solid var(--line); }
 .top h1 { margin: 0; font-size: 19px; }
@@ -166,7 +174,8 @@ dialog::backdrop { background: rgba(17, 24, 39, .45); }
   #top-kz.hidden { display: none !important; }
 }
 @media (max-width: 860px) {
-  .side { width: 58px; padding: 12px 6px; } .side .brand-t, .side .ws-t, .side nav button span:not(.badge):not(.dot), .side-foot { display: none; }
+  .side { width: 58px; padding: 12px 6px; } .side .brand-t, .side .ws-t, .side nav button span:not(.badge):not(.dot), .side-foot button span, #side-toggle { display: none; }
+  .brand, .ws { justify-content: center; padding-left: 0; padding-right: 0; } .side-foot button { justify-content: center; padding-left: 0; padding-right: 0; }
   .side nav button { justify-content: center; } .side nav .badge, .side nav .dot { position: absolute; margin: -14px 0 0 16px; } .side nav button { position: relative; }
   .tab.inbox { grid-template-columns: minmax(0, 1fr); } .tab.inbox .conv { display: none; }
   .tab.inbox.chat-open .lista { display: none; } .tab.inbox.chat-open .conv { display: flex; }

@@ -51,6 +51,7 @@ function showCreatePassword() {
 async function showApp(usuario) {
   if (usuario) eu = usuario;
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
+  api('/whatsapp/sincronizar', { method: 'POST' }).catch(() => {}); // confere o histórico em segundo plano ao abrir (sem precisar clicar em nada)
   await Promise.all([refreshStatus(), loadChatHistory(), loadTeam()]);
   await loadInbox(true).catch(() => {});
   clearInterval(pollTimer);
@@ -84,6 +85,16 @@ function runTab(name, fn) {
     sec.prepend(d);
   });
 }
+
+// ---------- menu lateral: completo ou só ícones (lembra a escolha neste navegador) ----------
+function setMini(on) {
+  $('#app').classList.toggle('side-mini', on); localStorage.setItem('kiza_side', on ? 'mini' : 'full');
+  const b = $('#side-toggle'); const t = on ? 'Expandir menu' : 'Recolher menu';
+  b.title = t; b.setAttribute('aria-label', t); $('i', b).textContent = on ? '»' : '«'; $('span', b).textContent = t;
+}
+$$('#tabs button').forEach((b) => { b.title = b.dataset.title; });
+setMini(localStorage.getItem('kiza_side') === 'mini');
+$('#side-toggle').addEventListener('click', () => setMini(!$('#app').classList.contains('side-mini')));
 
 // ---------- abas ----------
 $('#tabs').addEventListener('click', (e) => {
@@ -128,8 +139,11 @@ async function refreshStatus() {
     ['IA', s.ia.configurado ? s.ia.principal : 'não configurada'],
     ['Rascunhos automáticos', s.rascunhosAuto ? 'ligados (você aprova)' : 'desligados'],
     ['Responde sozinha só a', (s.responderSomente || []).join(', ') || 'ninguém'],
+    ['Histórico (sincronização)', s.sync ? (s.sync.rodando ? 'sincronizando…' : s.sync.ultima ? `${when(s.sync.ultima)} · ${s.sync.novas ?? 0} novas` : 'ainda não rodou') : '—'],
+    ['Banco de dados', s.armazenamento ? (s.armazenamento.persistente ? 'guardado em volume (seguro)' : 'SEM volume: apaga a cada deploy') : '—'],
   ].map(([k, v]) => `<div class="stat">${esc(k)}<b>${esc(v)}</b></div>`).join('');
-  if (s.ia.aviso) $('#wa-erro').textContent = (wa.error ? wa.error + ' · ' : '') + s.ia.aviso;
+  const avisos = [wa.error, s.ia.aviso, s.armazenamento && !s.armazenamento.persistente ? 'O banco não está num Volume da Railway: cada deploy apaga as conversas guardadas (a sincronização traz de volta só os últimos dias). Monte um Volume em /data e defina DATA_DIR=/data.' : '', s.sync?.erro ? 'Última sincronização falhou: ' + s.sync.erro : ''].filter(Boolean);
+  if (avisos.length) $('#wa-erro').textContent = avisos.join(' · ');
 }
 $('#wa-conectar').addEventListener('click', async () => {
   $('#wa-conectar').disabled = true;
