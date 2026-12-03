@@ -10,6 +10,7 @@ import { createSsw } from './src/ssw.js';
 import { createRastreio } from './src/rastreio.js';
 import { createOwnerChannel, parseNumbers, maskNumber } from './src/owner.js';
 import { createTools } from './src/tools.js';
+import { createDrafter } from './src/drafter.js';
 import * as llm from './src/llm/index.js';
 import { createBrain } from './src/llm/brain.js';
 import { chat } from './src/kiza.js';
@@ -20,7 +21,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 /** Monta o app Express. Tudo que toca o mundo externo (WhatsApp, IA, SSW) entra por parâmetro, para poder testar. */
-export function createApp({ config, db, wa, ssw, rastreio = { configured: false }, getChain: getChainOpt, brain = null, owner = null, log = () => {} }) {
+export function createApp({ config, db, wa, ssw, rastreio = { configured: false }, getChain: getChainOpt, brain = null, owner = null, drafter = null, log = () => {} }) {
   const getChain = brain ? brain.getChain : getChainOpt;
   const auth = createAuth({ password: config.appPassword, secret: config.sessionSecret, hours: config.sessionHours });
   const tools = createTools({ db, ssw, rastreio });
@@ -55,7 +56,7 @@ export function createApp({ config, db, wa, ssw, rastreio = { configured: false 
 
   api.get('/status', wrap(async (_req, res) => {
     const chain = getChain();
-    res.json({ whatsapp: await wa.status(), ia: brain ? brain.describe() : llm.describeChain(chain), ssw: ssw.configured, rastreio: Boolean(rastreio.configured), responderSomente: owner ? owner.numbers.map(maskNumber) : [], stats: db.stats() });
+    res.json({ whatsapp: await wa.status(), ia: brain ? brain.describe() : llm.describeChain(chain), ssw: ssw.configured, rastreio: Boolean(rastreio.configured), responderSomente: owner ? owner.numbers.map(maskNumber) : [], rascunhosAuto: Boolean(drafter?.enabled), stats: db.stats() });
   }));
 
   api.post('/whatsapp/conectar', wrap(async (_req, res) => res.json(await wa.connect())));
@@ -173,10 +174,14 @@ async function main() {
   const rastreio = createRastreio(config.rastreio);
   const brain = createBrain({ db, log });
   const numbers = parseNumbers(config.responderSomente);
-  const owner = createOwnerChannel({ db, numbers, getChain: brain.getChain, tools: createTools({ db, ssw, rastreio }), getWa: () => wa, log });
+  const tools = createTools({ db, ssw, rastreio });
+  const owner = createOwnerChannel({ db, numbers, getChain: brain.getChain, tools, getWa: () => wa, log });
   hooks.owner = owner;
+  const drafter = createDrafter({ db, getChain: brain.getChain, tools, enabled: config.rascunhos.auto, ignorar: config.rascunhos.ignorar, debounceMs: config.rascunhos.esperaSeg * 1000, maxPerHour: config.rascunhos.maxPorHora, log });
+  hooks.drafter = drafter;
+  log(drafter.enabled ? 'Rascunhos automáticos ligados (a Kiza só prepara; você aprova na aba Aprovações)' : 'Rascunhos automáticos desligados (RASCUNHOS_AUTO=1 liga)');
   log(numbers.length ? `Kiza responde sozinha no WhatsApp só para ${numbers.map(maskNumber).join(', ')}` : 'Kiza não responde sozinha a ninguém no WhatsApp (defina WA_RESPONDER_SOMENTE)');
-  const app = createApp({ config, db, wa, ssw, rastreio, brain, owner, log });
+  const app = createApp({ config, db, wa, ssw, rastreio, brain, owner, drafter, log });
 
   const server = app.listen(config.port, '0.0.0.0', () => log(`no ar na porta ${config.port} (WhatsApp: ${wa.name})`));
   await wa.init().catch((e) => log(`WhatsApp não iniciou: ${e.message}`));

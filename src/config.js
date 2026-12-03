@@ -31,6 +31,15 @@ export const config = {
   // Consulta de rastreio via webhook do n8n (alternativa à ssw-api): o n8n consulta o banco e devolve JSON.
   rastreio: { url: env.N8N_RASTREIO_URL || '', token: env.N8N_RASTREIO_TOKEN || '', header: env.N8N_RASTREIO_HEADER || 'x-api-key' },
 
+  // Rascunhos automáticos: a Kiza prepara a resposta de cada cliente na aba "Aprovações" (nunca envia). Desligado por padrão.
+  rascunhos: {
+    auto: bool(env.RASCUNHOS_AUTO, false),
+    // conversas internas que NÃO recebem rascunho (trechos do nome ou números), separadas por vírgula
+    ignorar: (env.RASCUNHOS_IGNORAR || 'Distribuicao,Distribuição,Qualidade,Atendimento,Mateus,Caio,Time Operacional').split(',').map((s) => s.trim()).filter(Boolean),
+    esperaSeg: int(env.RASCUNHOS_ESPERA_SEG, 45),
+    maxPorHora: int(env.RASCUNHOS_MAX_HORA, 30),
+  },
+
   learn: {
     auto: bool(env.APRENDER_AUTO, true),
     everyMin: int(env.APRENDER_A_CADA_MIN, 30),

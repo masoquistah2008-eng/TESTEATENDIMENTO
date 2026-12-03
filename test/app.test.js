@@ -14,6 +14,7 @@ import { describeMessage } from '../src/whatsapp/baileys.js';
 import { parseStatus, parseWebhook } from '../src/whatsapp/uazapi.js';
 import { createApp } from '../server.js';
 import { buildSystem } from '../src/kiza.js';
+import { createDrafter } from '../src/drafter.js';
 
 const mem = () => openDb(':memory:');
 
@@ -317,5 +318,55 @@ test('prompt da Kiza: leva o playbook do atendimento, sem dado de cliente, e fic
   assert.match(sys, /nunca invente número de coleta/i);
   assert.ok(!/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/.test(sys), 'sem CNPJ no prompt');
   assert.ok(sys.length < 8000, 'prompt base enxuto: ' + sys.length);
+  db.raw.close();
+});
+
+test('rascunhos automáticos: só prepara (nunca envia), ignora interno/grupo/já respondido e substitui o pendente', async () => {
+  const db = openDb(':memory:');
+  const t = db.now();
+  const cli = (id, text, extra = {}) => db.saveMessage({ id, chatId: '5511911112222@s.whatsapp.net', fromMe: false, ts: t, kind: 'text', text, phone: '5511911112222', isGroup: false, ...extra });
+  cli('m1', 'Bom dia, quero pedir uma coleta');
+  const vistas = [];
+  const runFn = async ({ system, history, tools, executeTool }) => {
+    vistas.push({ system, prompt: history[0].content, nomes: tools.map((d) => d.name) });
+    await assert.rejects(() => executeTool('propor_envio', {}), /não permitida/);
+    return vistas.length === 3 ? 'SEM_RASCUNHO' : '**Olá, Bom dia!** Qual o endereço?';
+  };
+  const tools = { defs: [{ name: 'propor_envio' }, { name: 'consultar_rastreio' }, { name: 'salvar_ensinamento' }], execute: async () => '{}' };
+  const dr = createDrafter({ db, getChain: () => [{ provider: 'groq', model: 'm', apiKey: 'k' }], tools, enabled: true, ignorar: ['Qualidade'], runFn });
+
+  const id1 = await dr.now('5511911112222@s.whatsapp.net');
+  assert.ok(id1);
+  assert.deepEqual(vistas[0].nomes, ['consultar_rastreio']); // só leitura
+  assert.match(vistas[0].system, /RASCUNHOS de resposta/);
+  assert.match(vistas[0].prompt, /Cliente: Bom dia, quero pedir uma coleta/);
+  const pend = db.listOutbox('pending');
+  assert.equal(pend.length, 1);
+  assert.equal(pend[0].text, '*Olá, Bom dia!* Qual o endereço?');
+  assert.equal(db.stats().mensagens, 1); // nada foi enviado/guardado como saída
+
+  cli('m2', 'Rua X, 10', { ts: t + 1 });
+  const id2 = await dr.now('5511911112222@s.whatsapp.net');
+  assert.notEqual(id2, id1);
+  assert.equal(db.listOutbox('pending').length, 1); // o novo substituiu o antigo
+  assert.equal(db.getOutbox(id1).status, 'rejected');
+
+  cli('m3', 'obrigado', { ts: t + 2 });
+  assert.equal(await dr.now('5511911112222@s.whatsapp.net'), null); // SEM_RASCUNHO
+  db.saveMessage({ id: 'm4', chatId: '5511911112222@s.whatsapp.net', fromMe: true, ts: t + 3, kind: 'text', text: 'Campinense agradece!' });
+  assert.equal(await dr.now('5511911112222@s.whatsapp.net'), null); // já respondida
+  assert.equal(vistas.length, 3); // não chamou a IA nos casos acima
+
+  db.saveMessage({ id: 'q1', chatId: '5511933334444@s.whatsapp.net', fromMe: false, ts: t, kind: 'text', text: 'oi', chatName: 'Tamara Qualidade', phone: '5511933334444' });
+  assert.equal(await dr.now('5511933334444@s.whatsapp.net'), null); // interno
+  assert.equal(dr.notify({ chatId: '5511933334444@s.whatsapp.net', chatName: 'Tamara Qualidade', ts: t }), false);
+  assert.equal(dr.notify({ chatId: '1@g.us', isGroup: true, ts: t }), false);
+  assert.equal(dr.notify({ chatId: '5511911112222@s.whatsapp.net', fromMe: true, ts: t }), false);
+  assert.equal(dr.notify({ chatId: '5511911112222@s.whatsapp.net', ts: t - 3600, phone: '5511911112222' }), false); // antiga
+  assert.equal(dr.notify({ chatId: '5511911112222@s.whatsapp.net', ts: t, phone: '5511911112222' }), true);
+  dr.stop();
+
+  const off = createDrafter({ db, getChain: () => [], tools, enabled: false, runFn });
+  assert.equal(off.notify({ chatId: '5511911112222@s.whatsapp.net', ts: t }), false); // desligado por padrão
   db.raw.close();
 });

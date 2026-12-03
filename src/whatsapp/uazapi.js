@@ -130,7 +130,7 @@ export function createUazapiDriver({ db, config, log = () => {}, fetchImpl = fet
       if (!msg) { ignored++; return { status: 200, body: { ok: true, ignorado: true } }; }
       if (hooks.owner?.isOwner(msg)) { hooks.owner.handle(msg); return { status: 200, body: { ok: true } }; } // conversa com a Kiza: não é atendimento
       const novo = db.saveMessage(msg);
-      if (novo) log(`mensagem recebida via Uazapi (${msg.isGroup ? 'grupo' : 'conversa'})`);
+      if (novo) { log(`mensagem recebida via Uazapi (${msg.isGroup ? 'grupo' : 'conversa'})`); hooks.drafter?.notify(msg); }
       return { status: 200, body: { ok: true } };
     },
   };

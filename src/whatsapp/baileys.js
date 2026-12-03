@@ -68,8 +68,8 @@ export function createBaileysDriver({ db, config, log = () => {}, hooks = {} }) 
       isGroup,
     };
     if (hooks.owner?.isOwner(rec)) { if (live) hooks.owner.handle(rec); return; } // conversa com a Kiza: não é atendimento
-    db.saveMessage(rec);
-    if (live) log(`mensagem recebida (${isGroup ? 'grupo' : 'conversa'})`);
+    const novo = db.saveMessage(rec);
+    if (live) { log(`mensagem recebida (${isGroup ? 'grupo' : 'conversa'})`); if (novo) hooks.drafter?.notify(rec); }
   }
 
   async function start() {
