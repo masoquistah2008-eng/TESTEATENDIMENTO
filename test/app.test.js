@@ -158,3 +158,25 @@ test('http: aprovar envia uma única vez; recusar não envia', async () => {
     assert.deepEqual(sent, [['c@s.whatsapp.net', 'Texto A editado']]);
   });
 });
+
+test('backup: gera arquivo legível e respeita a retenção', async () => {
+  const { backupNow } = await import('../src/backup.js');
+  const { DatabaseSync } = await import('node:sqlite');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kiza-bk-'));
+  try {
+    const db = openDb(path.join(dir, 'kiza-atendimento.db'));
+    db.saveMessage({ id: '1', chatId: 'c@s.whatsapp.net', ts: 1, text: 'olá' });
+    fs.mkdirSync(path.join(dir, 'backups'));
+    for (const n of ['200001010000', '200001020000', '200001030000']) fs.writeFileSync(path.join(dir, 'backups', `kiza-atendimento-${n}.db`), 'x');
+    const file = await backupNow(db, dir, 2);
+    const left = fs.readdirSync(path.join(dir, 'backups'));
+    assert.equal(left.length, 2); // mantém só os 2 mais novos (inclui o recém-criado)
+    assert.ok(left.includes(path.basename(file)));
+    const copy = new DatabaseSync(file);
+    assert.equal(copy.prepare('SELECT COUNT(*) AS n FROM messages').get().n, 1);
+    copy.close(); db.raw.close();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

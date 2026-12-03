@@ -10,7 +10,7 @@ Site privado (só você acessa) onde a Kiza:
 ## Como funciona
 
 ```
-WhatsApp do atendimento ──(Baileys ou Uazapi)──▶ SQLite (/data)
+WhatsApp do atendimento ──(Baileys ou Uazapi)──▶ SQLite embutido do Node (/data)
                                                     │ aprendizado automático (a cada 30 min, se há msgs novas)
                                                     ▼
 Você ──▶ site ──▶ Kiza (cérebro CEREBRO_*) ──ferramentas──▶ conversas · ensinamentos · rascunhos · ssw-api (NF/CTRC)
@@ -60,10 +60,10 @@ Mantenha **uma réplica só** (a sessão do WhatsApp não pode rodar em duas ins
 ## Rodar local
 
 ```bash
-npm install
+npm install            # Node >= 22.13 (o banco usa o node:sqlite embutido, sem compilar nada)
 cp .env.example .env   # preencha (ou exporte as variáveis)
 npm start              # http://localhost:3000
-npm test               # 11 testes (banco, login, ferramentas, rascunhos, cérebro, webhook)
+npm test               # 12 testes (banco, login, ferramentas, rascunhos, cérebro, webhook, backup)
 ```
 
 ## Limitações conhecidas
