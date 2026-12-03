@@ -70,6 +70,8 @@ export function createUazapiDriver({ db, config, log = () => {}, fetchImpl = fet
   let lastWebhookAt = null;
   let ignored = 0;
   let importing = false;
+  const photoTry = new Map(); // chat -> última tentativa (não insiste a cada mensagem)
+  const photoOf = (c) => str(c?.imagePreview) || str(c?.image);
   let cache = { at: 0, value: null };
 
   async function call(method, p, body) {
@@ -92,7 +94,7 @@ export function createUazapiDriver({ db, config, log = () => {}, fetchImpl = fet
     try { return JSON.parse(text); } catch { throw new Error(`UAZAPI ${method} ${p}: resposta ilegível`); }
   }
 
-  return {
+  const driver = {
     name: 'uazapi',
     async init() {},
     async status() {
@@ -121,6 +123,17 @@ export function createUazapiDriver({ db, config, log = () => {}, fetchImpl = fet
       const number = chatId.endsWith('@g.us') ? chatId : chatId.split('@')[0];
       const r = await call('POST', '/send/text', { number, text });
       return String(r?.messageid || r?.messageId || r?.id || r?.key?.id || '') || null;
+    },
+    /** Atualiza a foto de perfil de UMA conversa (chat/find filtrado). `force` ignora a pausa entre tentativas. */
+    async refreshPhoto(chatId, { force = false } = {}) {
+      const last = photoTry.get(chatId) || 0;
+      if (!force && Date.now() - last < 6 * 3600_000) return false;
+      photoTry.set(chatId, Date.now());
+      const r = await call('POST', '/chat/find', { operator: 'AND', wa_chatid: chatId, limit: 1 });
+      const c = (Array.isArray(r?.chats) ? r.chats : []).find((x) => x.wa_chatid === chatId);
+      const url = photoOf(c);
+      if (url && db.getChat(chatId)) { db.setChatImage(chatId, url); return true; }
+      return false;
     },
     /**
      * Importa conversas antigas da instância (a Uazapi só avisa mensagens NOVAS por webhook).
@@ -165,6 +178,8 @@ export function createUazapiDriver({ db, config, log = () => {}, fetchImpl = fet
           // nome salvo na agenda vale mais que o apelido (pushName) que o cliente escolheu
           const agenda = str(c.wa_contactName);
           const outro = str(c.name) || str(c.wa_name);
+          const foto = photoOf(c);
+          if (foto && db.getChat(id)) db.setChatImage(id, foto);
           if (agenda) db.setChatName(id, agenda);
           else if (outro && !db.getChat(id)?.name) db.setChatName(id, outro);
           if (!existia && db.getChat(id)) { db.markRead(id); if (Number(c.wa_unreadCount) > 0) db.markUnread(id); }
@@ -183,8 +198,16 @@ export function createUazapiDriver({ db, config, log = () => {}, fetchImpl = fet
       if (!msg) { ignored++; return { status: 200, body: { ok: true, ignorado: true } }; }
       if (hooks.owner?.isOwner(msg)) { hooks.owner.handle(msg); return { status: 200, body: { ok: true } }; } // conversa com a Kiza: não é atendimento
       const novo = db.saveMessage(msg);
-      if (novo) { log(`mensagem recebida via Uazapi (${msg.isGroup ? 'grupo' : 'conversa'})`); hooks.drafter?.notify(msg); }
+      if (novo) {
+        log(`mensagem recebida via Uazapi (${msg.isGroup ? 'grupo' : 'conversa'})`); hooks.drafter?.notify(msg);
+        // contato novo (ou foto com mais de 3 dias): busca a foto sem atrasar a resposta do webhook
+        if (!msg.isGroup && !msg.fromMe) {
+          const im = db.getChatImage(msg.chatId);
+          if (!im?.image || db.now() - im.image_at > 3 * 86400) driver.refreshPhoto(msg.chatId).catch(() => {});
+        }
+      }
       return { status: 200, body: { ok: true } };
     },
   };
+  return driver;
 }

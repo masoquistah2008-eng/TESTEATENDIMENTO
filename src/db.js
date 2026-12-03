@@ -84,6 +84,8 @@ export function openDb(file) {
   if (!cols.includes('assigned_to')) db.exec('ALTER TABLE chats ADD COLUMN assigned_to TEXT');
   if (!cols.includes('starred')) db.exec('ALTER TABLE chats ADD COLUMN starred INTEGER NOT NULL DEFAULT 0');
   if (!cols.includes('unread_forced')) db.exec('ALTER TABLE chats ADD COLUMN unread_forced INTEGER NOT NULL DEFAULT 0');
+  if (!cols.includes('image')) db.exec('ALTER TABLE chats ADD COLUMN image TEXT');
+  if (!cols.includes('image_at')) db.exec('ALTER TABLE chats ADD COLUMN image_at INTEGER NOT NULL DEFAULT 0');
   if (!cols.includes('read_ts')) {
     db.exec('ALTER TABLE chats ADD COLUMN read_ts INTEGER NOT NULL DEFAULT 0');
     db.exec('UPDATE chats SET read_ts = last_ts'); // o que já existia conta como lido
@@ -134,7 +136,7 @@ export function openDb(file) {
         ORDER BY c.last_ts DESC LIMIT @limit`).all({ groups: includeGroups ? 1 : 0, limit: Math.min(Math.max(limit, 1), 200) });
     },
     getChat(id) {
-      return db.prepare(`SELECT id, name, phone, is_group, last_ts, assigned_to, starred, read_ts FROM chats WHERE id = ?`).get(id);
+      return db.prepare(`SELECT id, name, phone, is_group, last_ts, assigned_to, starred, read_ts, (image IS NOT NULL AND image <> '') AS has_photo FROM chats WHERE id = ?`).get(id);
     },
     getMessages(chatId, limit = 30) {
       const rows = db.prepare(`
@@ -252,7 +254,7 @@ export function openDb(file) {
         args.t = like(term);
       }
       const rows = db.prepare(`
-        SELECT c.id, c.name, c.phone, c.last_ts, c.assigned_to, c.starred, c.read_ts, c.unread_forced,
+        SELECT c.id, c.name, c.phone, c.last_ts, c.assigned_to, c.starred, c.read_ts, c.unread_forced, (c.image IS NOT NULL AND c.image <> '') AS has_photo,
           (SELECT text FROM messages m WHERE m.chat_id = c.id ORDER BY ts DESC, rowid_ DESC LIMIT 1) AS last_text,
           (SELECT from_me FROM messages m WHERE m.chat_id = c.id ORDER BY ts DESC, rowid_ DESC LIMIT 1) AS last_from_me,
           (SELECT COUNT(*) FROM messages m WHERE m.chat_id = c.id AND m.from_me = 0 AND m.ts > c.read_ts) AS unread
@@ -274,6 +276,13 @@ export function openDb(file) {
     },
     markUnread(id) {
       db.prepare('UPDATE chats SET unread_forced = 1 WHERE id = ?').run(id);
+    },
+    /** Foto de perfil: guardamos só o endereço (o servidor busca a imagem quando a tela pede). */
+    setChatImage(id, url) {
+      db.prepare('UPDATE chats SET image = ?, image_at = ? WHERE id = ?').run(url ? String(url).slice(0, 1000) : null, now(), id);
+    },
+    getChatImage(id) {
+      return db.prepare('SELECT image, image_at FROM chats WHERE id = ?').get(id) || null;
     },
     setAssigned(id, nome) {
       db.prepare('UPDATE chats SET assigned_to = ? WHERE id = ?').run(nome ? String(nome).slice(0, 40) : null, id);

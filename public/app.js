@@ -236,6 +236,20 @@ $('#pendentes').addEventListener('click', async (e) => {
   } catch (err) { $('.erro', box).textContent = err.message; e.target.disabled = false; }
 });
 
+// ---------- modo escuro ----------
+function pintarTema() {
+  const escuro = document.documentElement.dataset.theme === 'dark';
+  $('#tema').textContent = escuro ? '☀️' : '🌙';
+  $('#tema').title = escuro ? 'Voltar ao modo claro' : 'Modo escuro';
+}
+$('#tema').addEventListener('click', () => {
+  const novo = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = novo;
+  try { localStorage.setItem('kiza_tema', novo); } catch { /* sem armazenamento */ }
+  pintarTema();
+});
+pintarTema();
+
 // ---------- equipe / quem sou eu ----------
 let equipe = [];
 let eu = localStorage.getItem('kiza_eu') || '';
@@ -275,8 +289,10 @@ const CORES = [['#fde8c8', '#92400e'], ['#dbeafe', '#1e40af'], ['#dcfce7', '#166
 const cor = (s) => CORES[[...String(s)].reduce((a, c) => a + c.charCodeAt(0), 0) % CORES.length];
 const fone = (p) => '+' + String(p).replace(/^(\d{2})(\d{2})(\d{4,5})(\d{4})$/, '$1 $2 $3-$4');
 const nomeDe = (c) => c.name || (c.phone ? fone(c.phone) : c.id);
-const iniciais = (c) => (c.name ? initials(c.name.replace(/[^\p{L}\p{N} ]/gu, '')) : String(c.phone || '??').slice(-2));
-const avatar = (c) => { const [bg, fg] = cor(c.id); return `<span class="av" style="background:${bg};color:${fg}">${esc(iniciais(c))}</span>`; };
+const iniciais = (c) => (c.name && /\p{L}/u.test(c.name) ? initials(c.name.replace(/[^\p{L}\p{N} ]/gu, '')) : String(c.phone || '??').slice(-2));
+// foto de perfil por cima das iniciais; se a foto não carregar, ficam só as iniciais
+const avatar = (c) => { const [bg, fg] = cor(c.id); return `<span class="av" style="background:${bg};color:${fg}">${esc(iniciais(c))}${c.has_photo ? `<img src="/api/foto/${enc(c.id)}" alt="" loading="lazy" decoding="async">` : ''}</span>`; };
+document.addEventListener('error', (e) => { if (e.target.tagName === 'IMG' && e.target.closest('.av')) e.target.remove(); }, true);
 const hora = (ts) => { const d = new Date(ts * 1000); const h = new Date(); return d.toDateString() === h.toDateString() ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }); };
 const wpp = (s) => esc(s).replace(/\*([^*\n]+)\*/g, '<b>$1</b>');
 

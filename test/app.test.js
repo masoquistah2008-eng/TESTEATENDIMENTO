@@ -556,3 +556,64 @@ test('uazapi: importa conversas antigas (sem grupo nem a dona), em ordem, sem du
   assert.equal(db.stats().mensagens, 5);
   db.raw.close();
 });
+
+test('foto de perfil: a importação guarda o endereço e contato novo no webhook busca a foto sozinho', async () => {
+  const db = openDb(':memory:');
+  const resp = (b) => ({ ok: true, text: async () => JSON.stringify(b) });
+  const filtros = [];
+  const fetchImpl = async (url, opt) => {
+    const body = opt.body ? JSON.parse(opt.body) : {};
+    if (url.endsWith('/chat/find')) {
+      if (body.wa_chatid) { filtros.push(body.wa_chatid); return resp({ chats: [{ wa_chatid: body.wa_chatid, imagePreview: 'https://pps.whatsapp.net/v/novo.jpg' }] }); }
+      return resp({ chats: [{ wa_chatid: '5511911112222@s.whatsapp.net', wa_isGroup: false, imagePreview: 'https://pps.whatsapp.net/v/a.jpg' }, { wa_chatid: '5511933334444@s.whatsapp.net', wa_isGroup: false, imagePreview: '' }], pagination: { hasMore: false } });
+    }
+    return resp({ messages: [{ messageid: 'm' + body.chatid.slice(-4), chatid: body.chatid, text: 'oi', fromMe: false, isGroup: false, messageTimestamp: 1700000000000 }] });
+  };
+  const drv = createUazapiDriver({ db, config: { uazapi: { url: 'https://u.exemplo', token: 't', webhookSecret: 's' } }, fetchImpl });
+  await drv.importHistory({ conversas: 5 });
+  assert.equal(db.getChatImage('5511911112222@s.whatsapp.net').image, 'https://pps.whatsapp.net/v/a.jpg');
+  assert.equal(db.inbox({ filtro: 'todos' }).find((c) => c.phone === '5511911112222').has_photo, 1);
+  assert.equal(db.inbox({ filtro: 'todos' }).find((c) => c.phone === '5511933334444').has_photo, 0); // sem foto: só iniciais
+
+  // contato novo escreve pelo webhook -> busca a foto dele (sem esperar)
+  const r = drv.handleWebhook({ query: { secret: 's' }, headers: {}, body: { EventType: 'messages', message: { chatid: '5511955556666@s.whatsapp.net', text: 'bom dia', messageid: 'w1', fromMe: false, isGroup: false, messageTimestamp: Date.now() } } });
+  assert.equal(r.status, 200);
+  await new Promise((ok) => setTimeout(ok, 20));
+  assert.deepEqual(filtros, ['5511955556666@s.whatsapp.net']);
+  assert.equal(db.getChatImage('5511955556666@s.whatsapp.net').image, 'https://pps.whatsapp.net/v/novo.jpg');
+  db.raw.close();
+});
+
+test('http: /api/foto só busca de hosts do WhatsApp, não segue redirecionamento, renova endereço vencido e exige login', async () => {
+  const pedidos = [];
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  let vencida = true;
+  const fetchImpl = async (url, opt) => {
+    pedidos.push([String(url), opt.redirect]);
+    if (String(url).includes('velha') && vencida) return { ok: false, headers: new Headers(), arrayBuffer: async () => new ArrayBuffer(0) };
+    return { ok: true, headers: new Headers({ 'content-type': 'image/jpeg' }), arrayBuffer: async () => png.buffer.slice(png.byteOffset, png.byteOffset + png.length) };
+  };
+  const wa = { refreshPhoto: async (id) => { if (!id.includes('5555')) return false; vencida = false; db0.setChatImage(id, 'https://pps.whatsapp.net/v/nova.jpg'); return true; } };
+  let db0;
+  await withServer(async ({ base, db }) => {
+    db0 = db;
+    const ok = '5511911112222@s.whatsapp.net'; const ruim = '5511933334444@s.whatsapp.net'; const velha = '5511955556666@s.whatsapp.net';
+    for (const c of [ok, ruim, velha]) db.saveMessage({ id: 'x' + c.slice(-8, -5), chatId: c, ts: db.now(), text: 'oi' });
+    db.setChatImage(ok, 'https://pps.whatsapp.net/v/a.jpg');
+    db.setChatImage(ruim, 'https://evil.exemplo/foto.jpg');
+    db.setChatImage(velha, 'https://pps.whatsapp.net/v/velha.jpg');
+    assert.equal((await fetch(`${base}/api/foto/${encodeURIComponent(ok)}`)).status, 401);
+    const h = { ...H, cookie: await login(base) };
+    const a = await fetch(`${base}/api/foto/${encodeURIComponent(ok)}`, { headers: h });
+    assert.equal(a.status, 200); assert.equal(a.headers.get('content-type'), 'image/jpeg'); assert.match(a.headers.get('cache-control'), /private/);
+    assert.equal(Buffer.from(await a.arrayBuffer()).length, 8);
+    assert.equal(pedidos[0][1], 'manual'); // não segue redirecionamento
+    const n = pedidos.length;
+    assert.equal((await fetch(`${base}/api/foto/${encodeURIComponent(ruim)}`, { headers: h })).status, 404); // host fora da lista
+    assert.equal(pedidos.length, n, 'nem chegou a buscar no host estranho');
+    assert.equal((await fetch(`${base}/api/foto/${encodeURIComponent(velha)}`, { headers: h })).status, 200); // vencida -> renova -> ok
+    assert.ok(pedidos.some(([u]) => u.endsWith('nova.jpg')));
+    assert.equal((await fetch(`${base}/api/foto/${encodeURIComponent('120@g.us')}`, { headers: h })).status, 404);
+    assert.equal(db.inbox({ filtro: 'todos' }).find((c) => c.id === ok).has_photo, 1);
+  }, { fetchImpl, wa });
+});

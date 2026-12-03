@@ -23,7 +23,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 /** Monta o app Express. Tudo que toca o mundo externo (WhatsApp, IA, SSW) entra por parâmetro, para poder testar. */
-export function createApp({ config, db, wa, ssw, rastreio = { configured: false }, getChain: getChainOpt, brain = null, owner = null, drafter = null, log = () => {} }) {
+export function createApp({ config, db, wa, ssw, rastreio = { configured: false }, getChain: getChainOpt, brain = null, owner = null, drafter = null, fetchImpl = fetch, log = () => {} }) {
   const getChain = brain ? brain.getChain : getChainOpt;
   const auth = createAuth({ password: config.appPassword, secret: config.sessionSecret, hours: config.sessionHours });
   const tools = createTools({ db, ssw, rastreio });
@@ -119,6 +119,37 @@ export function createApp({ config, db, wa, ssw, rastreio = { configured: false 
   api.get('/inbox/:id', needChat, (req, res) => {
     res.json({ conversa: req.chat, mensagens: db.getMessages(req.chat.id, 150) });
   });
+  // Foto de perfil: o servidor busca a imagem (só de hosts do WhatsApp/Uazapi, sem seguir redirecionamentos) e entrega à tela logada.
+  const hostUazapi = (() => { try { return new URL(config.uazapi?.url || '').hostname; } catch { return ''; } })();
+  const fotoPermitida = (u) => {
+    try {
+      const x = new URL(u);
+      return x.protocol === 'https:' && (x.hostname === 'whatsapp.net' || x.hostname.endsWith('.whatsapp.net') || (hostUazapi && x.hostname === hostUazapi));
+    } catch { return false; }
+  };
+  async function baixarFoto(url) {
+    if (!fotoPermitida(url)) return null;
+    const r = await fetchImpl(url, { redirect: 'manual', signal: AbortSignal.timeout(8000) });
+    if (!r.ok || !/^image\//i.test(r.headers.get('content-type') || '')) return null;
+    const buf = Buffer.from(await r.arrayBuffer());
+    return buf.length && buf.length <= 1_000_000 ? { buf, tipo: r.headers.get('content-type').split(';')[0] } : null;
+  }
+  api.get('/foto/:id', needChat, wrap(async (req, res) => {
+    let foto = null;
+    try {
+      const url = db.getChatImage(req.chat.id)?.image;
+      if (!url) return res.status(404).end();
+      foto = await baixarFoto(url).catch(() => null);
+      if (!foto && typeof wa.refreshPhoto === 'function') { // endereço vencido: pede um novo e tenta de novo
+        await wa.refreshPhoto(req.chat.id, { force: true }).catch(() => {});
+        const novo = db.getChatImage(req.chat.id)?.image;
+        if (novo && novo !== url) foto = await baixarFoto(novo).catch(() => null);
+      }
+    } catch { foto = null; }
+    if (!foto) return res.status(404).end();
+    res.set({ 'content-type': foto.tipo, 'cache-control': 'private, max-age=21600', 'x-content-type-options': 'nosniff' });
+    res.send(foto.buf);
+  }));
   api.post('/inbox/:id/marcar', needChat, (req, res) => {
     const b = req.body || {};
     if (b.lida === true) db.markRead(req.chat.id);
