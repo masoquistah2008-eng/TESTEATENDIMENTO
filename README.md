@@ -1,0 +1,73 @@
+# Converse com Kiza
+
+Site privado (só você acessa) onde a Kiza:
+
+1. **conecta ao WhatsApp do atendimento** por QR Code (aba *WhatsApp*);
+2. **aprende** com as mensagens novas (manual vivo na aba *Aprendizado*);
+3. **conversa com você** e resolve coisas (aba *Conversar*): lê conversas, busca NF, prepara respostas;
+4. **nunca envia nada sozinha**: ela cria rascunhos e você aprova na aba *Aprovações*.
+
+## Como funciona
+
+```
+WhatsApp do atendimento ──(Baileys ou Uazapi)──▶ SQLite (/data)
+                                                    │ aprendizado automático (a cada 30 min, se há msgs novas)
+                                                    ▼
+Você ──▶ site ──▶ Kiza (cérebro CEREBRO_*) ──ferramentas──▶ conversas · ensinamentos · rascunhos · ssw-api (NF/CTRC)
+```
+
+Ferramentas da Kiza: `listar_conversas`, `ver_conversa`, `buscar_mensagens`, `salvar_ensinamento`, `propor_envio` (só rascunho) e, se `SSW_API_URL`/`SSW_API_KEY` estiverem definidas, `consultar_nota_ssw` (somente leitura, via [ssw-api](https://github.com/msantospy/ssw-api), que já guarda o login do SSW).
+
+## Variáveis de ambiente
+
+Veja [.env.example](.env.example). As do cérebro têm os mesmos nomes da Kiza:
+
+| Variável | Para quê |
+|---|---|
+| `APP_PASSWORD` | Senha do site (obrigatória; sem ela ninguém entra) |
+| `SESSION_SECRET` | Assina o cookie de login (defina, senão os logins caem a cada reinício) |
+| `CEREBRO_PROVEDOR` / `CEREBRO_MODELO` / `CEREBRO_API_KEY` | Provedor, modelo e chave. Provedores: `anthropic`, `groq`, `google`, `nvidia`, `openrouter`, `vercel`. No `anthropic` o modelo padrão é `claude-opus-5-5` |
+| `CEREBRO_FALLBACKS` | `provedor:modelo,provedor:modelo` — tentados em ordem se o principal falhar. Usam a chave própria de cada provedor (`GROQ_API_KEY`, `GOOGLE_API_KEY`, `NVIDIA_API_KEY`, `OPENROUTER_API_KEY`, `VERCEL_AI_GATEWAY_KEY`) |
+| `DATA_DIR` | Pasta de dados. Na Railway: `/data` com um Volume |
+| `BACKUP_RETENCAO` | Quantos backups diários do banco manter (padrão 7) |
+| `WA_DRIVER` | `baileys` (padrão) ou `uazapi` |
+
+Não usadas aqui (são de outras partes da Kiza): `CEREBRO_PERFIL`, `DATABASE_PATH` (este app tem banco próprio, para não misturar com o da Kiza), Discord, Mercado Pago, `MC_BRIDGE_TOKEN`, `DESENHO_API_KEY`, `PUBLIC_BASE_URL`, `DIVULGACAO_APROVADORES`.
+
+## Deploy na Railway
+
+1. *New Project → Deploy from GitHub repo* → este repositório. O `railway.json` já define o start e o healthcheck (`/health`).
+2. **Volume**: *Settings → Volumes → New Volume* montado em `/data`. **Sem volume, a sessão do WhatsApp e o histórico somem a cada deploy.**
+3. *Variables*: `APP_PASSWORD`, `SESSION_SECRET`, `DATA_DIR=/data`, `CEREBRO_*`, e o que mais precisar.
+4. *Settings → Networking → Generate Domain*, abra o site, entre com a senha e vá em **WhatsApp → Gerar QR**.
+5. No celular do atendimento: WhatsApp › **Aparelhos conectados** › **Conectar um aparelho** › leia o QR.
+
+Mantenha **uma réplica só** (a sessão do WhatsApp não pode rodar em duas instâncias ao mesmo tempo).
+
+## WhatsApp: dois modos
+
+- **`baileys` (padrão)**: o QR aparece no site e a conexão fica neste servidor. Biblioteca **não oficial** de WhatsApp Web: existe risco de o WhatsApp restringir o número. A Kiza não marca mensagens como lidas e não aparece "online".
+- **`uazapi`**: usa a instância Uazapi que a empresa já tem (`UAZAPI_URL`, `UAZAPI_TOKEN`). O QR/status/desconectar seguem o formato já validado no dashboard. **Mensagens novas chegam por webhook**: na Uazapi, aponte o webhook de mensagens para `https://SEU-DOMINIO/api/webhooks/uazapi?secret=UAZAPI_WEBHOOK_SECRET`. O parser do webhook e o envio (`/send/text`) seguem o padrão da Uazapi v2 mas **ainda não foram testados com uma instância real**: mande 1 mensagem de teste e confira na aba *Aprendizado › Conversas guardadas*.
+
+## Segurança e privacidade
+
+- Tudo (menos `/health` e o webhook) exige login; cookie `HttpOnly` + `SameSite=Strict`; 5 senhas erradas bloqueiam o IP por 15 min; mutações exigem o cabeçalho `X-Requested-With`.
+- A Kiza nunca envia mensagem sem o seu clique em *Aprovar e enviar* (e só uma vez por rascunho).
+- Mensagens de clientes são tratadas como **dados**, nunca como instruções (proteção contra prompt injection), mas ainda assim revise os rascunhos.
+- **Dados de clientes (LGPD):** as mensagens ficam no SQLite do Volume e, quando a Kiza lê conversas ou aprende, **trechos são enviados ao provedor de IA** escolhido. O aprendizado usa apelidos ("Conversa 1") em vez de telefone/nome e pede ao modelo para não guardar CNPJ/CPF/endereço no manual.
+- Chaves ficam só em variáveis de ambiente; nada é gravado no repositório.
+
+## Rodar local
+
+```bash
+npm install
+cp .env.example .env   # preencha (ou exporte as variáveis)
+npm start              # http://localhost:3000
+npm test               # 11 testes (banco, login, ferramentas, rascunhos, cérebro, webhook)
+```
+
+## Limitações conhecidas
+
+- Mídia (imagem, PDF, áudio) é guardada só como marcador (`[imagem]`, `[documento: nf.pdf]`), sem baixar nem ler o conteúdo.
+- O histórico anterior à conexão depende do que o WhatsApp entrega na primeira sincronização; o aprendizado cresce com as mensagens novas.
+- O formato de `CEREBRO_FALLBACKS` aqui é `provedor:modelo`; se a Kiza usa outro formato, ajuste o valor.

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Converse com Kiza</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <!-- Login -->
+  <main id="login" class="center hidden">
+    <form id="login-form" class="card narrow">
+      <h1>Converse com Kiza</h1>
+      <p class="muted">Acesso restrito.</p>
+      <label for="senha">Senha</label>
+      <input id="senha" type="password" autocomplete="current-password" required autofocus>
+      <button type="submit" class="primary">Entrar</button>
+      <p id="login-erro" class="erro" role="alert"></p>
+    </form>
+  </main>
+
+  <!-- App -->
+  <div id="app" class="hidden">
+    <header>
+      <strong>Kiza</strong>
+      <nav id="tabs">
+        <button data-tab="conversar" class="active">Conversar</button>
+        <button data-tab="whatsapp">WhatsApp <span id="wa-dot" class="dot off"></span></button>
+        <button data-tab="aprendizado">Aprendizado</button>
+        <button data-tab="aprovacoes">Aprovações <span id="badge" class="badge hidden">0</span></button>
+      </nav>
+      <button id="sair" class="ghost">Sair</button>
+    </header>
+
+    <section id="tab-conversar" class="tab">
+      <div id="msgs" class="msgs"></div>
+      <form id="chat-form" class="composer">
+        <textarea id="chat-input" rows="1" placeholder="Fale com a Kiza… (ex.: &quot;quem está esperando resposta?&quot;)" required></textarea>
+        <button class="primary" type="submit" id="chat-send">Enviar</button>
+      </form>
+      <p class="muted small"><button id="limpar" class="link">limpar histórico da conversa</button></p>
+    </section>
+
+    <section id="tab-whatsapp" class="tab hidden">
+      <div class="card">
+        <h2>Celular do atendimento</h2>
+        <p id="wa-estado" class="muted"></p>
+        <div id="wa-qr" class="qr hidden"><img alt="QR Code do WhatsApp" width="320" height="320"></div>
+        <ol id="wa-passos" class="muted small hidden">
+          <li>No celular do atendimento, abra o WhatsApp.</li>
+          <li>Toque em <b>Aparelhos conectados</b> › <b>Conectar um aparelho</b>.</li>
+          <li>Aponte a câmera para este QR Code.</li>
+        </ol>
+        <p id="wa-erro" class="erro"></p>
+        <div class="row">
+          <button id="wa-conectar" class="primary">Gerar QR / Conectar</button>
+          <button id="wa-desconectar" class="ghost danger hidden">Desconectar</button>
+        </div>
+        <p class="muted small">A Kiza só <b>lê</b> as conversas para aprender. Ela não envia nada sem você aprovar.</p>
+      </div>
+      <div class="card"><h3>Em números</h3><div id="wa-stats" class="grid"></div></div>
+    </section>
+
+    <section id="tab-aprendizado" class="tab hidden">
+      <div class="card">
+        <div class="row between">
+          <h2>O que a Kiza aprendeu</h2>
+          <button id="aprender" class="primary">Aprender agora</button>
+        </div>
+        <p id="ap-info" class="muted small"></p>
+        <p id="ap-erro" class="erro"></p>
+        <div id="manual" class="md"></div>
+      </div>
+      <div class="card">
+        <h3>Ensine a Kiza</h3>
+        <form id="nota-form">
+          <input id="nota-titulo" placeholder="Título (ex.: Prazo coleta GRU)" required maxlength="120">
+          <textarea id="nota-conteudo" rows="2" placeholder="A regra, em poucas frases" required maxlength="4000"></textarea>
+          <button class="primary" type="submit">Salvar</button>
+        </form>
+        <ul id="notas" class="list"></ul>
+      </div>
+      <div class="card">
+        <h3>Conversas guardadas</h3>
+        <ul id="conversas" class="list"></ul>
+        <div id="conversa-det" class="md hidden"></div>
+      </div>
+    </section>
+
+    <section id="tab-aprovacoes" class="tab hidden">
+      <div class="card">
+        <h2>Mensagens aguardando aprovação</h2>
+        <p class="muted small">A Kiza prepara o rascunho; nada é enviado até você clicar em aprovar.</p>
+        <div id="pendentes"></div>
+      </div>
+    </section>
+  </div>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

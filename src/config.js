@@ -1,0 +1,36 @@
+import path from 'node:path';
+import crypto from 'node:crypto';
+
+const env = process.env;
+const int = (v, d) => (Number.isFinite(Number(v)) && v !== undefined && v !== '' ? Number(v) : d);
+const bool = (v, d = false) => (v === undefined || v === '' ? d : /^(1|true|sim|yes|on)$/i.test(String(v)));
+
+export const config = {
+  port: int(env.PORT, 3000),
+  // Na Railway: monte um Volume em /data e defina DATA_DIR=/data (senão perde sessão do WhatsApp e histórico a cada deploy).
+  dataDir: path.resolve(env.DATA_DIR || './data'),
+  appPassword: env.APP_PASSWORD || '',
+  sessionSecret: env.SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
+  sessionSecretFromEnv: Boolean(env.SESSION_SECRET),
+  sessionHours: int(env.SESSION_HORAS, 24 * 7),
+
+  // WhatsApp: "baileys" (escaneia o QR aqui no site) ou "uazapi" (usa a instância da Uazapi que a empresa já tem).
+  waDriver: (env.WA_DRIVER || 'baileys').toLowerCase(),
+  uazapi: {
+    url: env.UAZAPI_URL || '',
+    token: env.UAZAPI_TOKEN || '',
+    webhookSecret: env.UAZAPI_WEBHOOK_SECRET || '',
+  },
+
+  // ssw-api (https://github.com/msantospy/ssw-api): consulta de NF/CTRC. O login SSW fica no servidor da ssw-api (SSW_DEFAULT_*).
+  ssw: { url: (env.SSW_API_URL || '').replace(/\/+$/, ''), key: env.SSW_API_KEY || '' },
+
+  learn: {
+    auto: bool(env.APRENDER_AUTO, true),
+    everyMin: int(env.APRENDER_A_CADA_MIN, 30),
+    minMessages: int(env.APRENDER_MIN_MENSAGENS, 10),
+    includeGroups: bool(env.APRENDER_INCLUIR_GRUPOS, false),
+  },
+
+  backupRetencao: int(env.BACKUP_RETENCAO, 7),
+};
