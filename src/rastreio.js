@@ -1,17 +1,18 @@
 import { slim } from './ssw.js';
 
 // Consulta de rastreio por webhook do n8n (o n8n consulta o banco e devolve JSON).
-// Contrato: POST N8N_RASTREIO_URL  { "nota_fiscal": "12345" }  ou  { "ctrc": "GRU103058-2" }
+// Contrato: POST N8N_RASTREIO_URL  { "coleta": "GRU 054200" }  ou  { "nota_fiscal": "12345" }  ou  { "ctrc": "GRU103058-2" }
 // Autenticação: cabeçalho N8N_RASTREIO_HEADER (padrão x-api-key) = N8N_RASTREIO_TOKEN. Somente leitura.
 
 export function createRastreio({ url, token, header = 'x-api-key', fetchImpl = fetch }) {
   return {
     configured: Boolean(url),
-    async consultar({ nota_fiscal, ctrc }) {
+    async consultar({ coleta, nota_fiscal, ctrc }) {
       if (!url) throw new Error('Consulta de rastreio não configurada (N8N_RASTREIO_URL)');
       const nf = nota_fiscal ? String(nota_fiscal).replace(/\D/g, '') : '';
-      const body = nf ? { nota_fiscal: nf } : ctrc ? { ctrc: String(ctrc).trim().toUpperCase() } : null;
-      if (!body) throw new Error('Informe nota_fiscal (só números) ou ctrc (ex.: GRU103058-2)');
+      const col = coleta ? String(coleta).replace(/[^A-Za-z0-9 ]/g, '').trim().toUpperCase().slice(0, 12) : '';
+      const body = col ? { coleta: col } : nf ? { nota_fiscal: nf } : ctrc ? { ctrc: String(ctrc).trim().toUpperCase() } : null;
+      if (!body) throw new Error('Informe coleta (ex.: GRU 054200), nota_fiscal (só números) ou ctrc (ex.: GRU103058-2)');
       let res;
       try {
         res = await fetchImpl(url, {

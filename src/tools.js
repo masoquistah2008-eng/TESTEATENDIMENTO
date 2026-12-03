@@ -73,8 +73,9 @@ export function createTools({ db, ssw, rastreio }) {
   if (rastreio?.configured) {
     defs.push({
       name: 'consultar_rastreio',
-      description: 'Consulta o rastreio de uma carga no banco da Campinense (ocorrências, status, previsão de entrega, canhoto). Somente leitura. Use para "onde está a NF X?". Informe só UM: nota_fiscal (apenas o número) ou ctrc. Nunca invente status: se vier vazio, diga que não encontrou.',
+      description: 'Consulta o rastreio de uma coleta, NF ou CTRC no banco da Campinense (situação da coleta, CTRC gerado, ocorrências, previsão de entrega, canhoto). Somente leitura. Use para "onde está a NF X?" ou "como está a coleta GRU 054200?". Informe só UM: coleta (ex.: "GRU 054200"), nota_fiscal (apenas o número) ou ctrc. Nunca invente status: se vier vazio, diga que não encontrou.',
       parameters: { type: 'object', properties: {
+        coleta: { type: 'string', description: 'Número da coleta com a unidade, ex.: GRU 054200' },
         nota_fiscal: { type: 'string', description: 'Número da NF, só dígitos' },
         ctrc: { type: 'string', description: 'CTRC, ex.: GRU103058-2' },
       } },
@@ -125,7 +126,7 @@ export function createTools({ db, ssw, rastreio }) {
       }
       case 'consultar_rastreio': {
         if (!rastreio?.configured) throw new Error('Consulta de rastreio não configurada');
-        return limitOutput(await rastreio.consultar({ nota_fiscal: input.nota_fiscal, ctrc: input.ctrc }));
+        return limitOutput(await rastreio.consultar({ coleta: input.coleta, nota_fiscal: input.nota_fiscal, ctrc: input.ctrc }));
       }
       case 'consultar_nota_ssw': {
         if (!ssw?.configured) throw new Error('Consulta SSW não configurada');

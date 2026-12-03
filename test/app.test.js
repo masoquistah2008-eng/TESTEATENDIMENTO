@@ -250,6 +250,8 @@ test('rastreio (n8n): chama o webhook com UM identificador e a ferramenta só ex
   assert.equal(seen.url, 'https://n8n.exemplo/webhook/rastreio');
   assert.equal(seen.init.headers['x-api-key'], 'tok');
   assert.deepEqual(JSON.parse(seen.init.body), { nota_fiscal: '12345' });
+  await r.consultar({ coleta: 'GRU 054200' });
+  assert.deepEqual(JSON.parse(seen.init.body), { coleta: 'GRU 054200' });
   await assert.rejects(() => r.consultar({}));
   assert.equal(createRastreio({ url: '' }).configured, false);
   const db = openDb(':memory:');

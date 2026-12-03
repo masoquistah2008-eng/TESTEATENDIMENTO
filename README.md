@@ -29,7 +29,7 @@ Veja [.env.example](.env.example). As do cérebro têm os mesmos nomes da Kiza:
 | `CEREBRO_SO_GRATIS` | Padrão **ligado**: só usa provedores gratuitos (`google`, `nvidia`, `groq`, `openrouter`); Claude e Vercel nunca entram, mesmo com chave no ambiente. Use `0` para liberar |
 | `CEREBRO_PROVEDOR` / `CEREBRO_MODELO` / `CEREBRO_API_KEY` | Provedor, modelo e chave do principal. Modelo vazio = o padrão da Kiza (`gemini-3.1-flash-lite`, `nvidia/nemotron-3-ultra-550b-a55b`, `openai/gpt-oss-120b`, `nvidia/nemotron-3-ultra-550b-a55b:free`), conferido na lista do provedor. Uma `CEREBRO_API_KEY` de outro provedor (ex.: `sk-ant-` com `CEREBRO_PROVEDOR=groq`) é ignorada |
 | `CEREBRO_FALLBACKS` | `provedor:modelo,provedor` — tentados em ordem se o principal falhar; o que sobrar com chave entra no fim (google, nvidia, groq, openrouter). Quem falha fica uns segundos de molho. Usam a chave própria de cada provedor (`GROQ_API_KEY`, `GOOGLE_API_KEY`, `NVIDIA_API_KEY`, `OPENROUTER_API_KEY`, `VERCEL_AI_GATEWAY_KEY`) |
-| `N8N_RASTREIO_URL` / `N8N_RASTREIO_TOKEN` / `N8N_RASTREIO_HEADER` | Webhook do n8n que consulta o banco (opcional). Liga a ferramenta `consultar_rastreio`. Recebe `POST {"nota_fiscal":"123"}` ou `{"ctrc":"GRU103058-2"}`; o token vai no cabeçalho (padrão `x-api-key`) |
+| `N8N_RASTREIO_URL` / `N8N_RASTREIO_TOKEN` / `N8N_RASTREIO_HEADER` | Webhook do n8n que consulta o banco (opcional). Liga a ferramenta `consultar_rastreio`. Recebe `POST {"coleta":"GRU 054200"}`, `{"nota_fiscal":"123"}` ou `{"ctrc":"GRU103058-2"}`; o token vai no cabeçalho (padrão `x-api-key`) |
 | `DATA_DIR` | Pasta de dados. Na Railway: `/data` com um Volume |
 | `BACKUP_RETENCAO` | Quantos backups diários do banco manter (padrão 7) |
 | `WA_DRIVER` | `baileys` (padrão) ou `uazapi` |
