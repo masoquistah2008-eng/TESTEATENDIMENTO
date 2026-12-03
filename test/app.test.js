@@ -317,6 +317,9 @@ test('prompt da Kiza: leva o playbook do atendimento, sem dado de cliente, e fic
   assert.match(sys, /Como o atendimento trabalha/);
   assert.match(sys, /RKM 009278/);
   assert.match(sys, /nunca invente número de coleta/i);
+  assert.match(sys, /telefone do remetente e o arquivo da NF[^.]*opcionais|Opcionais[^.]*telefone do remetente/i); // opcionais (regra da equipe)
+  assert.match(sys, /ROLO[^.]*comprimento x diâmetro/);
+  assert.match(sys, /CONFIRME o endereço de coleta/);
   assert.ok(!/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/.test(sys), 'sem CNPJ no prompt');
   assert.ok(sys.length < 8000, 'prompt base enxuto: ' + sys.length);
   db.raw.close();

@@ -58,7 +58,9 @@ export async function chat({ db, chain, tools, userText, log, canal = 'site' }) 
   const text = String(userText || '').trim();
   if (!text) throw new Error('Mensagem vazia');
   if (text.length > 8000) throw new Error('Mensagem muito longa (máx. 8000 caracteres)');
-  const history = db.recentChatLog(10).map((m) => ({ role: m.role, content: m.content }));
+  // a conversa pessoal da dona (WhatsApp) e a da equipe (site) têm históricos separados: uma não vira contexto da outra
+  const canalLog = canal === 'whatsapp' ? 'whatsapp' : 'site';
+  const history = db.recentChatLog(10, canalLog).map((m) => ({ role: m.role, content: m.content }));
   // a API exige que a conversa comece com "user"
   while (history.length && history[0].role !== 'user') history.shift();
   history.push({ role: 'user', content: text });
@@ -67,7 +69,7 @@ export async function chat({ db, chain, tools, userText, log, canal = 'site' }) 
     chain, system: buildSystem(db, canal), history, tools: tools.defs, executeTool: tools.execute, log,
   });
   const final = answer || '(sem resposta)';
-  db.addChatLog('user', text);
-  db.addChatLog('assistant', final);
+  db.addChatLog('user', text, canalLog);
+  db.addChatLog('assistant', final, canalLog);
   return final;
 }

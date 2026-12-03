@@ -70,6 +70,7 @@ export function createDrafter({
     /** Chamado a cada mensagem nova guardada. Só age para mensagens de clientes (conversa individual) e recentes. */
     notify(m) {
       if (!enabled || !m || m.fromMe || m.isGroup || !m.chatId) return false;
+      if (m.kind === 'call' || m.kind === 'sticker') return false; // ligação e figurinha não pedem rascunho
       if (db.now() - (m.ts || 0) > maxAgeSec) return false; // histórico antigo
       if (isIgnored({ name: m.chatName || db.getChat(m.chatId)?.name, phone: m.phone || db.getChat(m.chatId)?.phone })) return false;
       clearTimeout(timers.get(m.chatId)); // espera o cliente terminar de escrever

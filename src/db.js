@@ -91,8 +91,46 @@ export function openDb(file) {
     db.exec('UPDATE chats SET read_ts = last_ts'); // o que já existia conta como lido
   }
 
+  // Fase 0 da reforma: só ADICIONA colunas/tabelas (nada é apagado ou reescrito).
+  const addCol = (table, col, ddl) => {
+    if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
+  };
+  addCol('outbox', 'decided_by', 'TEXT');                       // quem aprovou/recusou
+  addCol('outbox', 'sent_msg_id', 'TEXT');                      // id da mensagem enviada (liga a aprovação à conversa)
+  addCol('outbox', 'kind', "TEXT NOT NULL DEFAULT 'resposta'"); // tipo de ação (hoje só 'resposta'; coleta etc. no futuro)
+  addCol('messages', 'meta', 'TEXT');                           // metadados de mídia (JSON enxuto: tipo, nome, tamanho, duração…)
+  addCol('messages', 'status', 'TEXT');                         // entrega das enviadas: sent/delivered/read/failed…
+  addCol('chat_log', 'canal', "TEXT NOT NULL DEFAULT 'site'");  // 'site' (equipe) ou 'whatsapp' (conversa pessoal da dona)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      name TEXT PRIMARY KEY,
+      hash TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS audit_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ts INTEGER NOT NULL,
+      usuario TEXT,
+      acao TEXT NOT NULL,
+      detalhe TEXT
+    );
+  `);
+
   const now = () => Math.floor(Date.now() / 1000);
-  const like = (s) => `%${String(s).replace(/[\\%_]/g, (c) => '\\' + c)}%`;
+  const META_KEYS = ['mimetype', 'fileName', 'fileLength', 'seconds', 'ptt', 'pageCount', 'width', 'height', 'gif', 'caption'];
+  const cleanMeta = (m) => {
+    if (!m || typeof m !== 'object') return null;
+    const o = {};
+    for (const k of META_KEYS) {
+      const v = m[k];
+      if (v === undefined || v === null || v === '') continue;
+      o[k] = typeof v === 'string' ? v.slice(0, 200) : v;
+    }
+    return Object.keys(o).length ? JSON.stringify(o) : null;
+  };
+  const parseMeta = (s) => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
+  const STATUS_RANK = { queued: 0, sent: 1, delivered: 2, read: 3, played: 4 };
+  const like =(s) => `%${String(s).replace(/[\\%_]/g, (c) => '\\' + c)}%`;
 
   const q = {
     upsertChat: db.prepare(`
@@ -102,8 +140,8 @@ export function openDb(file) {
         phone = COALESCE(@phone, chats.phone),
         last_ts = MAX(chats.last_ts, @ts)`),
     insertMessage: db.prepare(`
-      INSERT OR IGNORE INTO messages (id, chat_id, from_me, sender_name, ts, kind, text)
-      VALUES (@id, @chat_id, @from_me, @sender_name, @ts, @kind, @text)`),
+      INSERT OR IGNORE INTO messages (id, chat_id, from_me, sender_name, ts, kind, text, meta, status)
+      VALUES (@id, @chat_id, @from_me, @sender_name, @ts, @kind, @text, @meta, @status)`),
     setChatName: db.prepare(`UPDATE chats SET name = @name WHERE id = @id`),
   };
 
@@ -112,15 +150,39 @@ export function openDb(file) {
     now,
 
     /** Guarda uma mensagem. Retorna true se era nova. */
-    saveMessage({ id, chatId, fromMe, senderName, ts, kind, text, chatName, phone, isGroup }) {
+    saveMessage({ id, chatId, fromMe, senderName, ts, kind, text, chatName, phone, isGroup, meta, status }) {
       if (!id || !chatId) return false;
       const t = ts || now();
       q.upsertChat.run({ id: chatId, name: chatName || null, phone: phone || null, is_group: isGroup ? 1 : 0, ts: t });
       const r = q.insertMessage.run({
         id: String(id), chat_id: chatId, from_me: fromMe ? 1 : 0,
         sender_name: senderName || null, ts: t, kind: kind || 'text', text: String(text || '').slice(0, 8000),
+        meta: cleanMeta(meta), status: fromMe && status ? String(status).toLowerCase().slice(0, 20) : null,
       });
+      // Uma pessoa respondeu (pelo site ou pelo celular): rascunho pendente dessa conversa, criado ANTES da resposta, fica obsoleto.
+      if (r.changes > 0 && fromMe) {
+        db.prepare(`UPDATE outbox SET status = 'obsolete', error = 'a conversa já foi respondida por uma pessoa', decided_at = @n
+          WHERE chat_id = @c AND status = 'pending' AND created_at <= @t + 2`).run({ n: now(), c: chatId, t });
+      }
       return r.changes > 0;
+    },
+    /** Estado de entrega de mensagens enviadas (nunca volta de "lida" para "enviada"; falha/expirada só vale se ainda não foi entregue). */
+    setMessageStatus(chatId, ids, state) {
+      const s = String(state || '').toLowerCase();
+      if (!s || !Array.isArray(ids) || !ids.length) return 0;
+      let n = 0;
+      for (const raw of ids.slice(0, 100)) {
+        const id = String(raw);
+        const row = db.prepare('SELECT rowid_, status FROM messages WHERE from_me = 1 AND (id = @id OR id LIKE @suf) AND (@c IS NULL OR chat_id = @c) LIMIT 1')
+          .get({ id, suf: `%:${id}`, c: chatId || null });
+        if (!row) continue;
+        const cur = STATUS_RANK[row.status];
+        const nxt = STATUS_RANK[s];
+        // estados de progresso só avançam; falha/expirada/cancelada só valem se ainda não foi entregue
+        const ok = nxt !== undefined ? (cur === undefined || nxt > cur) : (cur === undefined || cur < STATUS_RANK.delivered);
+        if (ok && row.status !== s) { db.prepare('UPDATE messages SET status = ? WHERE rowid_ = ?').run(s, row.rowid_); n++; }
+      }
+      return n;
     },
     setChatName(id, name) {
       if (id && name) q.setChatName.run({ id, name: String(name).slice(0, 120) });
@@ -140,9 +202,9 @@ export function openDb(file) {
     },
     getMessages(chatId, limit = 30) {
       const rows = db.prepare(`
-        SELECT id, from_me, sender_name, ts, kind, text FROM messages
+        SELECT id, from_me, sender_name, ts, kind, text, meta, status FROM messages
         WHERE chat_id = ? ORDER BY ts DESC, rowid_ DESC LIMIT ?`).all(chatId, Math.min(Math.max(limit, 1), 300));
-      return rows.reverse();
+      return rows.reverse().map((r) => ({ ...r, meta: parseMeta(r.meta) }));
     },
     searchMessages(term, limit = 20) {
       const words = String(term).split(/\s+/).filter(Boolean).slice(0, 5);
@@ -211,43 +273,65 @@ export function openDb(file) {
     },
     listOutbox(status = 'pending') {
       return db.prepare(`
-        SELECT o.id, o.chat_id, o.text, o.reason, o.status, o.error, o.created_at, o.decided_at, c.name, c.phone
+        SELECT o.id, o.chat_id, o.text, o.reason, o.status, o.error, o.created_at, o.decided_at, o.decided_by, o.kind, c.name, c.phone
         FROM outbox o LEFT JOIN chats c ON c.id = o.chat_id
-        WHERE (? = 'all' OR o.status = ?) ORDER BY o.id DESC LIMIT 100`).all(status, status);
+        WHERE (? = 'all' OR o.status = ? OR (? = 'historico' AND o.status <> 'pending')) ORDER BY o.id DESC LIMIT 100`).all(status, status, status);
     },
     getOutbox(id) {
       return db.prepare(`SELECT * FROM outbox WHERE id = ?`).get(id);
     },
-    /** Só muda se ainda estiver pendente (evita enviar duas vezes). */
-    decideOutbox(id, status, error = null) {
-      return db.prepare(`UPDATE outbox SET status = ?, error = ?, decided_at = ? WHERE id = ? AND status = 'pending'`)
-        .run(status, error, now(), id).changes > 0;
+    /** Só muda se ainda estiver pendente (evita enviar duas vezes). `by` = quem decidiu (pessoa logada). */
+    decideOutbox(id, status, error = null, by = null) {
+      return db.prepare(`UPDATE outbox SET status = ?, error = ?, decided_at = ?, decided_by = COALESCE(?, decided_by) WHERE id = ? AND status = 'pending'`)
+        .run(status, error, now(), by, id).changes > 0;
     },
     /** Fecha um envio que estava "sending". */
-    finishOutbox(id, status, error = null) {
-      return db.prepare(`UPDATE outbox SET status = ?, error = ?, decided_at = ? WHERE id = ? AND status = 'sending'`)
-        .run(status, error, now(), id).changes > 0;
+    finishOutbox(id, status, error = null, sentMsgId = null) {
+      return db.prepare(`UPDATE outbox SET status = ?, error = ?, decided_at = ?, sent_msg_id = COALESCE(?, sent_msg_id) WHERE id = ? AND status = 'sending'`)
+        .run(status, error, now(), sentMsgId, id).changes > 0;
     },
     setOutboxText(id, text) {
       db.prepare(`UPDATE outbox SET text = ? WHERE id = ? AND status = 'pending'`).run(String(text).slice(0, 4000), id);
     },
 
     // histórico da conversa com a Kiza
-    addChatLog(role, content) {
-      db.prepare(`INSERT INTO chat_log (role, content, created_at) VALUES (?, ?, ?)`).run(role, content, now());
+    // `canal` separa a conversa da equipe no site ('site') da conversa pessoal da dona no WhatsApp ('whatsapp'): uma não aparece na outra.
+    addChatLog(role, content, canal = 'site') {
+      db.prepare(`INSERT INTO chat_log (role, content, created_at, canal) VALUES (?, ?, ?, ?)`).run(role, content, now(), canal === 'whatsapp' ? 'whatsapp' : 'site');
     },
-    recentChatLog(limit = 20) {
-      return db.prepare(`SELECT role, content, created_at FROM chat_log ORDER BY id DESC LIMIT ?`).all(limit).reverse();
+    recentChatLog(limit = 20, canal = 'site') {
+      return db.prepare(`SELECT role, content, created_at FROM chat_log WHERE canal = ? ORDER BY id DESC LIMIT ?`).all(canal === 'whatsapp' ? 'whatsapp' : 'site', limit).reverse();
     },
-    clearChatLog() {
-      db.prepare(`DELETE FROM chat_log`).run();
+    clearChatLog(canal = 'site') {
+      db.prepare(`DELETE FROM chat_log WHERE canal = ?`).run(canal === 'whatsapp' ? 'whatsapp' : 'site');
+    },
+
+    // ---------- pessoas (login individual) e trilha de auditoria ----------
+    getUserHash(name) {
+      return db.prepare('SELECT hash FROM users WHERE name = ?').get(name)?.hash ?? null;
+    },
+    setUserHash(name, hash) {
+      db.prepare('INSERT INTO users (name, hash, updated_at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET hash = excluded.hash, updated_at = excluded.updated_at').run(name, hash, now());
+    },
+    audit(usuario, acao, detalhe = null) {
+      db.prepare('INSERT INTO audit_log (ts, usuario, acao, detalhe) VALUES (?, ?, ?, ?)').run(now(), usuario || null, String(acao).slice(0, 60), detalhe ? String(detalhe).slice(0, 300) : null);
+    },
+    recentAudit(limit = 50) {
+      return db.prepare('SELECT ts, usuario, acao, detalhe FROM audit_log ORDER BY id DESC LIMIT ?').all(Math.min(Math.max(limit, 1), 200));
     },
 
     // ---------- caixa de entrada da equipe ----------
     /** filtro: todos | nao_lidos | recentes | marcados. Cada item traz a última mensagem e o nº de não lidas. */
-    inbox({ filtro = 'todos', q = '', limit = 80 } = {}) {
+    /** Caixa de entrada. Os filtros valem ANTES do limite (antes, "Não lidos" podia perder conversas antigas). `resp`: nome da pessoa ou 'ninguem'. */
+    inbox({ filtro = 'todos', q = '', limit = 80, offset = 0, resp = '' } = {}) {
       const where = ['c.is_group = 0'];
       const args = {};
+      const naoLida = '(c.unread_forced = 1 OR EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id AND m.from_me = 0 AND m.ts > c.read_ts))';
+      if (filtro === 'nao_lidos') where.push(naoLida);
+      else if (filtro === 'marcados') where.push('c.starred = 1');
+      else if (filtro === 'recentes') { where.push('c.last_ts >= @since'); args.since = now() - 86400; }
+      if (resp === 'ninguem') where.push("(c.assigned_to IS NULL OR c.assigned_to = '')");
+      else if (resp) { where.push('c.assigned_to = @resp'); args.resp = String(resp).slice(0, 40); }
       const term = String(q || '').trim();
       if (term) {
         where.push("(c.name LIKE @t ESCAPE '\\' OR c.phone LIKE @t ESCAPE '\\' OR EXISTS (SELECT 1 FROM messages x WHERE x.chat_id = c.id AND x.text LIKE @t ESCAPE '\\'))");
@@ -259,12 +343,8 @@ export function openDb(file) {
           (SELECT from_me FROM messages m WHERE m.chat_id = c.id ORDER BY ts DESC, rowid_ DESC LIMIT 1) AS last_from_me,
           (SELECT COUNT(*) FROM messages m WHERE m.chat_id = c.id AND m.from_me = 0 AND m.ts > c.read_ts) AS unread
         FROM chats c WHERE ${where.join(' AND ')}
-        ORDER BY c.last_ts DESC LIMIT 300`).all(args);
-      let out = rows.map((r) => ({ ...r, unread: r.unread || (r.unread_forced ? 1 : 0), starred: Boolean(r.starred) }));
-      if (filtro === 'nao_lidos') out = out.filter((r) => r.unread > 0);
-      else if (filtro === 'marcados') out = out.filter((r) => r.starred);
-      else if (filtro === 'recentes') { const since = now() - 86400; out = out.filter((r) => r.last_ts >= since); }
-      return out.slice(0, Math.min(Math.max(limit, 1), 200));
+        ORDER BY c.last_ts DESC LIMIT @limit OFFSET @offset`).all({ ...args, limit: Math.min(Math.max(limit, 1), 200), offset: Math.max(Number(offset) || 0, 0) });
+      return rows.map((r) => ({ ...r, unread: r.unread || (r.unread_forced ? 1 : 0), starred: Boolean(r.starred) }));
     },
     inboxCounts() {
       return {

@@ -48,8 +48,18 @@ export function parseWebhook(body, nowFn = () => Math.floor(Date.now() / 1000)) 
   if (!chatId || !id || chatId.endsWith('@broadcast') || chatId.endsWith('@newsletter')) return null;
   const rawText = typeof m.text === 'string' ? m.text : typeof m.content === 'string' ? m.content : m.content?.text || m.caption || '';
   const type = (str(m.messageType) || str(m.type) || 'text').toLowerCase();
-  const text = String(rawText || '').trim() || (/image/.test(type) ? '[imagem]' : /audio|ptt/.test(type) ? '[áudio]' : /video/.test(type) ? '[vídeo]' : /document/.test(type) ? '[documento]' : '');
+  if (/reaction/.test(type)) return null; // reação (👍) não é mensagem: não vira balão nem conta como não lida
+  const c = isObj(m.content) ? m.content : {};
+  const kind = /sticker/.test(type) ? 'sticker' : /image/.test(type) ? 'image' : /audio|ptt/.test(type) ? 'audio' : /video|ptv/.test(type) ? 'video' : /document/.test(type) ? 'document' : /^call/.test(type) ? 'call' : /contact/.test(type) ? 'contact' : 'text';
+  const rotulo = { image: '[imagem]', audio: '[áudio]', video: '[vídeo]', document: '[documento]', sticker: '[figurinha]', call: c.isVideo ? '[chamada de vídeo]' : '[chamada de voz]' }[kind] || '';
+  const text = String(rawText || '').trim() || rotulo;
   if (!text) return null;
+  // metadados do arquivo (o arquivo em si só vem por /message/download, sob demanda)
+  const meta = kind === 'text' || kind === 'call' || kind === 'contact' ? null : {
+    mimetype: str(c.mimetype), fileName: str(c.fileName) || str(c.title), fileLength: Number(c.fileLength) || null, seconds: Number(c.seconds) || null,
+    ptt: kind === 'audio' ? Boolean(c.PTT ?? c.ptt) : null, pageCount: Number(c.pageCount) || null, width: Number(c.width) || null, height: Number(c.height) || null,
+    gif: kind === 'video' ? Boolean(c.gifPlayback) : null,
+  };
   let ts = Number(m.messageTimestamp ?? m.timestamp ?? 0);
   if (ts > 1e12) ts = Math.floor(ts / 1000);
   const isGroup = Boolean(m.isGroup ?? chatId.endsWith('@g.us'));
@@ -57,11 +67,23 @@ export function parseWebhook(body, nowFn = () => Math.floor(Date.now() / 1000)) 
   return {
     id, chatId, fromMe, ts: ts || nowFn(), isGroup,
     senderName: fromMe ? 'Atendimento' : str(m.senderName) || str(m.pushName),
-    kind: /image|audio|video|document/.test(type) ? type.replace(/message$/, '') : 'text',
+    kind, meta, status: fromMe ? str(m.status) : null,
     text,
     chatName: !isGroup && !fromMe ? str(m.senderName) || str(m.pushName) : null,
     phone: chatId.endsWith('@s.whatsapp.net') ? chatId.split('@')[0] : null,
   };
+}
+
+/** Evento `messages_update` (recibo de entrega/leitura): { chatId, ids, state } ou null. Formato tolerante; recibos de grupo são ignorados. */
+export function parseReceipt(body) {
+  if (!/messages_update/i.test(str(body?.EventType) || str(body?.event) || '')) return null;
+  const ev = isObj(body?.event) ? body.event : {};
+  const ids = (Array.isArray(ev.MessageIDs) ? ev.MessageIDs : Array.isArray(body?.MessageIDs) ? body.MessageIDs : []).map(str).filter(Boolean);
+  const state = (str(body?.state) || str(ev.state) || str(ev.Type) || '').toLowerCase();
+  const type = str(body?.type) || str(ev.type);
+  if (/group/i.test(type) || !ids.length) return { chatId: null, ids: [], state: '' };
+  const chat = str(ev.Chat) || str(ev.chat) || '';
+  return { chatId: chat.endsWith('@s.whatsapp.net') ? chat : null, ids, state };
 }
 
 export function createUazapiDriver({ db, config, log = () => {}, fetchImpl = fetch, hooks = {} }) {
@@ -194,6 +216,11 @@ export function createUazapiDriver({ db, config, log = () => {}, fetchImpl = fet
       const given = String(req.query?.secret || req.headers['x-webhook-secret'] || '');
       if (!given || !safeEqual(given, webhookSecret)) return { status: 401, body: { erro: 'segredo inválido' } };
       lastWebhookAt = db.now();
+      const rc = parseReceipt(req.body);
+      if (rc) { // recibo de entrega/leitura: só atualiza o estado das mensagens que NÓS enviamos
+        if (rc.state && rc.ids.length) db.setMessageStatus(rc.chatId, rc.ids, rc.state);
+        return { status: 200, body: { ok: true } };
+      }
       const msg = parseWebhook(req.body, db.now);
       if (!msg) { ignored++; return { status: 200, body: { ok: true, ignorado: true } }; }
       if (hooks.owner?.isOwner(msg)) { hooks.owner.handle(msg); return { status: 200, body: { ok: true } }; } // conversa com a Kiza: não é atendimento
