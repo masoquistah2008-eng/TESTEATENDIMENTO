@@ -68,6 +68,12 @@ export function createApp({ config, db, wa, ssw, rastreio = { configured: false 
     res.json({ ok: true });
   }));
 
+  api.post('/whatsapp/importar', wrap(async (req, res) => {
+    if (typeof wa.importHistory !== 'function') return res.status(400).json({ erro: 'Só existe no modo Uazapi (no modo QR o WhatsApp já envia o histórico sozinho).' });
+    try { res.json(await wa.importHistory({ conversas: Number(req.body?.conversas) || 40, porConversa: Number(req.body?.porConversa) || 60 })); }
+    catch (e) { res.status(502).json({ erro: e.message }); }
+  }));
+
   // Cérebro (IA): escolher provedor/modelo gratuito, procurar modelo e testar
   const needBrain = (_req, res, next) => (brain ? next() : res.status(404).json({ erro: 'Indisponível' }));
   api.get('/cerebro', needBrain, (_req, res) => {

@@ -69,6 +69,7 @@ export function createUazapiDriver({ db, config, log = () => {}, fetchImpl = fet
   const base = url.replace(/\/+$/, '');
   let lastWebhookAt = null;
   let ignored = 0;
+  let importing = false;
   let cache = { at: 0, value: null };
 
   async function call(method, p, body) {
@@ -120,6 +121,57 @@ export function createUazapiDriver({ db, config, log = () => {}, fetchImpl = fet
       const number = chatId.endsWith('@g.us') ? chatId : chatId.split('@')[0];
       const r = await call('POST', '/send/text', { number, text });
       return String(r?.messageid || r?.messageId || r?.id || r?.key?.id || '') || null;
+    },
+    /**
+     * Importa conversas antigas da instância (a Uazapi só avisa mensagens NOVAS por webhook).
+     * Pega as `conversas` mais recentes (sem grupos nem o número da dona) e as últimas `porConversa` mensagens de cada.
+     * Conversas que ainda não existiam entram como já lidas (exceto as que a Uazapi marca como não lidas).
+     */
+    async importHistory({ conversas = 40, porConversa = 60 } = {}) {
+      if (importing) throw new Error('Já estou importando');
+      importing = true;
+      try {
+        const maxChats = Math.min(Math.max(Math.trunc(conversas) || 40, 1), 200);
+        const per = Math.min(Math.max(Math.trunc(porConversa) || 60, 5), 200);
+        const lista = [];
+        let offset = 0;
+        while (lista.length < maxChats) {
+          const r = await call('POST', '/chat/find', { operator: 'AND', sort: '-wa_lastMsgTimestamp', limit: 50, offset });
+          const rows = Array.isArray(r?.chats) ? r.chats : [];
+          for (const c of rows) {
+            const id = str(c.wa_chatid);
+            if (!id || c.wa_isGroup || !id.endsWith('@s.whatsapp.net')) continue;
+            if (hooks.owner?.isOwner({ chatId: id, phone: id.split('@')[0], isGroup: false })) continue;
+            lista.push(c);
+            if (lista.length >= maxChats) break;
+          }
+          if (!r?.pagination?.hasMore || !rows.length) break;
+          offset = Number(r.pagination.nextOffset) || offset + rows.length;
+        }
+        let conversasOk = 0; let lidas = 0; let novas = 0;
+        for (const c of lista) {
+          const id = c.wa_chatid;
+          let page;
+          try { page = await call('POST', '/message/find', { chatid: id, limit: per }); }
+          catch (e) { log(`importação: ${String(e.message).slice(0, 120)}`); continue; }
+          const existia = Boolean(db.getChat(id));
+          const msgs = (Array.isArray(page?.messages) ? page.messages : []).slice().reverse(); // da mais antiga para a mais nova
+          for (const m of msgs) {
+            const msg = parseWebhook({ EventType: 'messages', message: m }, db.now);
+            if (!msg || msg.isGroup) continue;
+            lidas++;
+            if (db.saveMessage(msg)) novas++;
+          }
+          // nome salvo na agenda vale mais que o apelido (pushName) que o cliente escolheu
+          const agenda = str(c.wa_contactName);
+          const outro = str(c.name) || str(c.wa_name);
+          if (agenda) db.setChatName(id, agenda);
+          else if (outro && !db.getChat(id)?.name) db.setChatName(id, outro);
+          if (!existia && db.getChat(id)) { db.markRead(id); if (Number(c.wa_unreadCount) > 0) db.markUnread(id); }
+          conversasOk++;
+        }
+        return { conversas: conversasOk, mensagens: lidas, novas };
+      } finally { importing = false; }
     },
     /** Recebe o POST da Uazapi. Retorna { status, body } para o servidor responder. */
     handleWebhook(req) {

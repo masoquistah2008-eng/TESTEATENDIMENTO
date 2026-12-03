@@ -101,6 +101,15 @@ $('#wa-conectar').addEventListener('click', async () => {
   try { await api('/whatsapp/conectar', { method: 'POST' }); await refreshStatus(); } catch (e) { $('#wa-erro').textContent = e.message; }
   $('#wa-conectar').disabled = false;
 });
+$('#wa-importar').addEventListener('click', async () => {
+  const b = $('#wa-importar'); b.disabled = true; $('#wa-imp-msg').className = 'muted small'; $('#wa-imp-msg').textContent = 'Importando… pode levar até 1–2 minutos, não feche a página.';
+  try {
+    const r = await api('/whatsapp/importar', { method: 'POST', body: { conversas: Number($('#wa-imp-n').value), porConversa: Number($('#wa-imp-m').value) } });
+    $('#wa-imp-msg').textContent = `Pronto: ${r.conversas} conversas, ${r.novas} mensagens novas (de ${r.mensagens} lidas). Veja na aba Conversas.`;
+    refreshStatus().catch(() => {});
+  } catch (e) { $('#wa-imp-msg').className = 'erro'; $('#wa-imp-msg').textContent = e.message; }
+  b.disabled = false;
+});
 $('#wa-desconectar').addEventListener('click', async () => {
   if (!confirm('Desconectar o WhatsApp do atendimento? A Kiza para de receber mensagens novas.')) return;
   try { await api('/whatsapp/desconectar', { method: 'POST', body: { confirmar: true } }); await refreshStatus(); } catch (e) { $('#wa-erro').textContent = e.message; }
@@ -291,7 +300,7 @@ function renderList() {
       ${avatar(c)}
       <div class="t"><b>${esc(nomeDe(c))}</b><span>${esc((c.last_from_me ? 'Você: ' : '') + (c.last_text || '').replace(/\s+/g, ' '))}</span></div>
       <div class="r"><time>${hora(c.last_ts)}</time>${c.unread ? `<span class="n">${c.unread}</span>` : c.assigned_to ? `<span class="resp">${esc(c.assigned_to)}</span>` : ''}<span class="st ${c.starred ? 'on' : ''}" data-star title="Marcar">${c.starred ? '★' : '☆'}</span></div>
-    </div>`).join('') || '<p class="muted small" style="padding:14px">Nenhuma conversa aqui.</p>';
+    </div>`).join('') || '<p class="muted small" style="padding:14px">Nenhuma conversa aqui.<br>Faltam as antigas? <button class="link" data-goto="whatsapp" type="button">Importar conversas antigas</button></p>';
   $('#ib-lidas').classList.toggle('hidden', !ib.marcadas.size);
 }
 $('#ib-tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-f]'); if (!b) return; ib.filtro = b.dataset.f; syncFiltro(); loadInbox().catch(() => {}); });
@@ -303,6 +312,7 @@ $('#ib-lidas').addEventListener('click', async () => {
   ib.marcadas.clear(); $('#ib-selall').checked = false; loadInbox();
 });
 $('#ib-itens').addEventListener('click', async (e) => {
+  if (e.target.dataset.goto) { $(`#tabs [data-tab="${e.target.dataset.goto}"]`).click(); return; }
   const it = e.target.closest('.ib-item'); if (!it) return; const id = it.dataset.id;
   if (e.target.matches('.ck')) { e.target.checked ? ib.marcadas.add(id) : ib.marcadas.delete(id); $('#ib-lidas').classList.toggle('hidden', !ib.marcadas.size); return; }
   if (e.target.matches('[data-star]')) { const c = ib.itens.find((x) => x.id === id); await api(`/inbox/${enc(id)}/marcar`, { method: 'POST', body: { favorita: !c.starred } }); loadInbox(); if (id === ib.sel) openChat(id, { silencioso: true }); return; }

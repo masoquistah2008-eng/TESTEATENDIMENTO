@@ -133,6 +133,16 @@
           </div>
           <p class="muted small">A Kiza só <b>lê</b> as conversas e sugere respostas. Quem envia é você, pela aba Conversas.</p>
         </div>
+        <div class="card" id="wa-importar-card">
+          <h3>Trazer conversas antigas</h3>
+          <p class="muted small">A Uazapi só avisa mensagens <b>novas</b>. Para ver o que já existia, importe as conversas mais recentes (sem grupos). Pode repetir sem medo: o que já está aqui não duplica.</p>
+          <div class="row">
+            <select id="wa-imp-n"><option value="30">30 conversas</option><option value="60" selected>60 conversas</option><option value="100">100 conversas</option><option value="200">200 conversas</option></select>
+            <select id="wa-imp-m"><option value="40">últimas 40 msgs de cada</option><option value="60" selected>últimas 60 msgs de cada</option><option value="120">últimas 120 msgs de cada</option></select>
+            <button id="wa-importar" class="primary" type="button">Importar</button>
+          </div>
+          <p id="wa-imp-msg" class="muted small"></p>
+        </div>
         <div class="card"><h3>Em números</h3><div id="wa-stats" class="grid"></div></div>
       </section>
 

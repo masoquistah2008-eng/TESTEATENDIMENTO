@@ -516,3 +516,43 @@ test('http: Kiza-Learn responde (certo, pular, corrigir exige texto)', async () 
     assert.deepEqual((await fetch(`${base}/api/kizalearn`, { headers: h }).then((r) => r.json())).stats, { pending: 0, certo: 1, corrigido: 1, pulado: 1 });
   });
 });
+
+test('uazapi: importa conversas antigas (sem grupo nem a dona), em ordem, sem duplicar e sem encher a caixa de não lidas', async () => {
+  const db = openDb(':memory:');
+  const chamadas = [];
+  const msg = (id, chat, ts, text, fromMe = false, extra = {}) => ({ messageid: id, chatid: chat, messageTimestamp: ts * 1000, text, fromMe, isGroup: false, messageType: 'Conversation', senderName: fromMe ? '' : 'Cliente X', ...extra });
+  const resp = (b) => ({ ok: true, text: async () => JSON.stringify(b) });
+  const fetchImpl = async (url, opt) => {
+    const body = opt.body ? JSON.parse(opt.body) : null;
+    chamadas.push([url.replace('https://u.exemplo', ''), body]);
+    if (url.endsWith('/chat/find')) {
+      return resp({
+        chats: [
+          { wa_chatid: '5511911112222@s.whatsapp.net', wa_isGroup: false, wa_contactName: 'Cliente Salvo', wa_unreadCount: 0 },
+          { wa_chatid: '120363@g.us', wa_isGroup: true },
+          { wa_chatid: '5511942599240@s.whatsapp.net', wa_isGroup: false, wa_name: 'Dona' },
+          { wa_chatid: '5511933334444@s.whatsapp.net', wa_isGroup: false, wa_name: 'Sem Salvar', wa_unreadCount: 2 },
+        ],
+        pagination: { hasMore: false, nextOffset: 4 },
+      });
+    }
+    if (body.chatid.startsWith('5511911112222')) return resp({ messages: [msg('m3', body.chatid, 300, 'quantos dias?'), msg('m2', body.chatid, 200, 'Coleta GRU 054518', true), msg('m1', body.chatid, 100, 'bom dia'), msg('au', body.chatid, 150, '', false, { messageType: 'AudioMessage' })] });
+    return resp({ messages: [msg('n1', body.chatid, 50, 'oi')] });
+  };
+  const hooks = { owner: { isOwner: (m) => m.phone === '5511942599240' } };
+  const drv = createUazapiDriver({ db, config: { uazapi: { url: 'https://u.exemplo', token: 't', webhookSecret: 's' } }, hooks, fetchImpl });
+
+  const r = await drv.importHistory({ conversas: 10, porConversa: 60 });
+  assert.deepEqual(r, { conversas: 2, mensagens: 5, novas: 5 }); // grupo e dona ficaram de fora; o áudio entra como "[áudio]"
+  assert.ok(!chamadas.some(([, b]) => b?.chatid?.startsWith('5511942599240')), 'não lê a conversa da dona');
+  const msgs = db.getMessages('5511911112222@s.whatsapp.net', 10);
+  assert.deepEqual(msgs.map((m) => m.text), ['bom dia', '[áudio]', 'Coleta GRU 054518', 'quantos dias?']); // cronológica
+  assert.equal(msgs[2].from_me, 1);
+  assert.equal(db.getChat('5511911112222@s.whatsapp.net').name, 'Cliente Salvo');
+  const nao = db.inbox({ filtro: 'nao_lidos' });
+  assert.equal(nao.length, 1); assert.equal(nao[0].name, 'Sem Salvar'); // só a que a Uazapi marcou como não lida
+  const again = await drv.importHistory({ conversas: 10 });
+  assert.equal(again.novas, 0); // repetir não duplica
+  assert.equal(db.stats().mensagens, 5);
+  db.raw.close();
+});
