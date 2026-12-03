@@ -87,3 +87,6 @@ npm test               # 12 testes (banco, login, ferramentas, rascunhos, céreb
 
 ### Arquivos das conversas
 Imagem, figurinha, áudio, vídeo e documento aparecem no próprio chat. O arquivo só é baixado da Uazapi quando alguém **abre** a conversa (ela guarda ~2 dias) e fica em `DATA_DIR/media` (use o Volume): apagado se não for aberto por 90 dias ou se passar de 2 GB. Só tipos seguros abrem na página; qualquer outro vira download. Nada disso vai para provedor de IA.
+
+### Transcrição de áudio (grátis, só ao clicar)
+Em cada áudio há **🎤 Transcrever**. Só o áudio daquela mensagem vai ao provedor (nenhum nome, telefone ou texto do cliente junto): primeiro **Gemini** (usa `GOOGLE_API_KEY`; entende o vocabulário da transportadora, números em dígitos, marca `[inaudível]` e `[?]` em vez de chutar); se falhar, **Whisper large-v3 no Groq** (`GROQ_API_KEY`). O resultado fica guardado (não gasta cota de novo) e o link "conferir com outro motor" refaz com o outro provedor. Texto que parece inventado em áudio mudo/curto leva aviso. Limite de 40 transcrições por hora para proteger a cota gratuita. `TRANSCRICAO_MOTORES=google` restringe a um só provedor. Os provedores gratuitos podem usar o conteúdo enviado para melhorar seus produtos: se algum cliente falar de algo sensível, não transcreva.

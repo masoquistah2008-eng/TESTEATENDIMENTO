@@ -107,6 +107,17 @@ export function openDb(file) {
       hash TEXT NOT NULL,
       updated_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS transcricoes (
+      chat_id TEXT NOT NULL,
+      msg_id TEXT NOT NULL,
+      texto TEXT NOT NULL,
+      provedor TEXT,
+      modelo TEXT,
+      suspeito INTEGER NOT NULL DEFAULT 0,
+      por TEXT,
+      at INTEGER NOT NULL,
+      PRIMARY KEY (chat_id, msg_id)
+    );
     CREATE TABLE IF NOT EXISTS audit_log (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       ts INTEGER NOT NULL,
@@ -204,7 +215,22 @@ export function openDb(file) {
       const rows = db.prepare(`
         SELECT id, from_me, sender_name, ts, kind, text, meta, status FROM messages
         WHERE chat_id = ? ORDER BY ts DESC, rowid_ DESC LIMIT ?`).all(chatId, Math.min(Math.max(limit, 1), 300));
-      return rows.reverse().map((r) => ({ ...r, meta: parseMeta(r.meta) }));
+      const tr = rows.some((r) => r.kind === 'audio')
+        ? new Map(db.prepare('SELECT msg_id, texto, provedor, modelo, suspeito FROM transcricoes WHERE chat_id = ?').all(chatId).map((t) => [t.msg_id, t]))
+        : new Map();
+      return rows.reverse().map((r) => {
+        const t = tr.get(r.id);
+        return { ...r, meta: parseMeta(r.meta), ...(t ? { transcricao: t.texto, transcricao_info: { provedor: t.provedor, modelo: t.modelo, suspeito: Boolean(t.suspeito) } } : {}) };
+      });
+    },
+    getTranscricao(chatId, msgId) {
+      const t = db.prepare('SELECT texto, provedor, modelo, suspeito, por, at FROM transcricoes WHERE chat_id = ? AND msg_id = ?').get(chatId, msgId);
+      return t ? { ...t, suspeito: Boolean(t.suspeito) } : null;
+    },
+    saveTranscricao(chatId, msgId, { texto, provedor, modelo, suspeito = false, por = null }) {
+      db.prepare(`INSERT INTO transcricoes (chat_id, msg_id, texto, provedor, modelo, suspeito, por, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(chat_id, msg_id) DO UPDATE SET texto = excluded.texto, provedor = excluded.provedor, modelo = excluded.modelo, suspeito = excluded.suspeito, por = excluded.por, at = excluded.at`)
+        .run(chatId, msgId, String(texto).slice(0, 20000), provedor || null, modelo || null, suspeito ? 1 : 0, por, Math.floor(Date.now() / 1000));
     },
     getMessage(chatId, id) {
       const r = db.prepare('SELECT id, chat_id, from_me, ts, kind, text, meta FROM messages WHERE chat_id = ? AND id = ?').get(chatId, id);

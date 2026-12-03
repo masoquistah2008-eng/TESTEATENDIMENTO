@@ -370,13 +370,19 @@ const ROTULOS = { '[imagem]': '🖼 Imagem', '[áudio]': '🎤 Áudio', '[vídeo
 const previa = (t) => ROTULOS[t] || t;
 const kb = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+const MOTOR = { google: 'Gemini', groq: 'Whisper' };
+function transcricao(m) {
+  if (!m.transcricao) return '<div class="trans"><button class="link" type="button" data-trans="' + esc(m.id) + '">🎤 Transcrever</button><span class="muted small trans-msg"></span></div>';
+  const i = m.transcricao_info || {}; const outro = i.provedor === 'google' ? 'groq' : 'google';
+  return `<div class="trans"><div>${wpp(m.transcricao)}</div><div class="muted small">${i.suspeito ? '⚠ pode estar inventada, confira o áudio · ' : ''}${MOTOR[i.provedor] || 'IA'} · pode ter erros · <button class="link" type="button" data-trans="${esc(m.id)}" data-refazer="${outro}">conferir com ${MOTOR[outro]}</button><span class="trans-msg"></span></div></div>`;
+}
 function corpo(m, chatId) {
   const url = `/api/inbox/${enc(chatId)}/midia/${enc(m.id)}`; const x = m.meta || {};
   const legenda = ROTULOS[m.text] ? '' : wpp(m.text);
   let midia = '';
   if (m.kind === 'image') midia = `<a href="${url}" target="_blank" rel="noopener"><img class="mm mi" loading="lazy" alt="imagem" src="${url}"></a>`;
   else if (m.kind === 'sticker') midia = `<img class="mm ms" loading="lazy" alt="figurinha" src="${url}">`;
-  else if (m.kind === 'audio') midia = `<audio class="mm" controls preload="none" src="${url}"></audio>${x.seconds ? `<span class="muted small"> ${mmss(x.seconds)}</span>` : ''}`;
+  else if (m.kind === 'audio') midia = `<audio class="mm" controls preload="none" src="${url}"></audio>${x.seconds ? `<span class="muted small"> ${mmss(x.seconds)}</span>` : ''}${transcricao(m)}`;
   else if (m.kind === 'video') midia = `<video class="mm mv" controls preload="none" playsinline src="${url}"></video>`;
   else if (m.kind === 'document') midia = `<a class="doc" href="${url}" target="_blank" rel="noopener"><span class="doc-i">📄</span><span><b>${esc(x.fileName || 'documento')}</b><br><span class="muted small">${esc([x.pageCount ? x.pageCount + ' pág.' : '', x.fileLength ? kb(x.fileLength) : ''].filter(Boolean).join(' · '))}</span></span></a><a class="small" href="${url}?baixar=1">baixar</a>`;
   else if (m.kind === 'call') return '📞 ' + wpp(m.text);
@@ -462,6 +468,16 @@ function renderChat(msgs, rolar) {
   ib.last = ult ? `${ult.id}:${msgs.length}` : '';
   ib.ultDoCliente = Boolean(ult && !ult.from_me);
 }
+// "Transcrever" / "conferir com outro motor": só quando clica (o áudio daquela mensagem vai a um provedor gratuito)
+$('#ib-msgs').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-trans]'); if (!b || !ib.sel) return;
+  const msg = b.parentElement.querySelector('.trans-msg') || b; const rot = b.textContent;
+  b.disabled = true; msg.textContent = ' transcrevendo… (pode levar até 1 minuto)';
+  try {
+    await api(`/inbox/${enc(ib.sel)}/transcrever/${enc(b.dataset.trans)}`, { method: 'POST', body: b.dataset.refazer ? { refazer: true, motor: b.dataset.refazer } : {} });
+    await openChat(ib.sel, { silencioso: true });
+  } catch (err) { b.disabled = false; msg.textContent = ' ' + err.message; b.textContent = rot; }
+});
 // imagens chegam depois do primeiro desenho: se a pessoa estava no fim da conversa, continua no fim
 {
   const box = $('#ib-msgs');

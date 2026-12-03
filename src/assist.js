@@ -12,7 +12,7 @@ export function transcriptOf(msgs, cap = 700, { quebras = false } = {}) {
   // quebras: mantém as quebras de linha de formulários/endereços como "⏎" (a tela as mostra como linhas)
   const flat = (t) => (quebras ? String(t).replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, ' ⏎ ').replace(/\s+/g, ' ') : String(t).replace(/\s+/g, ' '));
   return msgs
-    .map((m) => `[${fmt(m.ts)}] ${m.from_me ? 'Atendimento' : 'Cliente'}: ${flat(String(m.text || '').slice(0, cap)).trim()}`)
+    .map((m) => `[${fmt(m.ts)}] ${m.from_me ? 'Atendimento' : 'Cliente'}: ${flat(String((m.transcricao ? `[áudio transcrito] ${m.transcricao}` : m.text) || '').slice(0, cap)).trim()}`)
     .join('\n');
 }
 

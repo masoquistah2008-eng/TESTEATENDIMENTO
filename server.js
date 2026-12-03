@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,6 +12,8 @@ import { createSsw } from './src/ssw.js';
 import { createRastreio } from './src/rastreio.js';
 import { createOwnerChannel, parseNumbers, maskNumber, DONA_KV } from './src/owner.js';
 import { createMedia, MEDIA_KINDS } from './src/media.js';
+import { createTranscriber } from './src/transcribe.js';
+import { makeKeyResolver } from './src/llm/providers.js';
 import { createTools } from './src/tools.js';
 import { createDrafter } from './src/drafter.js';
 import * as llm from './src/llm/index.js';
@@ -25,7 +28,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 /** Monta o app Express. Tudo que toca o mundo externo (WhatsApp, IA, SSW) entra por parâmetro, para poder testar. */
-export function createApp({ config, db, wa, ssw, rastreio = { configured: false }, getChain: getChainOpt, brain = null, owner = null, drafter = null, sync = null, media = null, fetchImpl = fetch, log = () => {} }) {
+export function createApp({ config, db, wa, ssw, rastreio = { configured: false }, getChain: getChainOpt, brain = null, owner = null, drafter = null, sync = null, media = null, transcriber = null, fetchImpl = fetch, log = () => {} }) {
   const getChain = brain ? brain.getChain : getChainOpt;
   const auth = createAuth({ password: config.appPassword, secret: config.sessionSecret, hours: config.sessionHours, db });
   const tools = createTools({ db, ssw, rastreio });
@@ -73,7 +76,7 @@ export function createApp({ config, db, wa, ssw, rastreio = { configured: false 
 
   api.get('/status', wrap(async (_req, res) => {
     const chain = getChain();
-    res.json({ whatsapp: await wa.status(), ia: brain ? brain.describe() : llm.describeChain(chain), ssw: ssw.configured, rastreio: Boolean(rastreio.configured), responderSomente: owner && !donaComoCliente() ? owner.numbers.map(maskNumber) : [], donaNumeros: owner ? owner.numbers.map(maskNumber) : [], donaComoCliente: donaComoCliente(), rascunhosAuto: Boolean(drafter?.enabled), stats: db.stats(), sync: sync ? sync.info() : null, armazenamento: config.armazenamento || null });
+    res.json({ whatsapp: await wa.status(), ia: brain ? brain.describe() : llm.describeChain(chain), ssw: ssw.configured, rastreio: Boolean(rastreio.configured), responderSomente: owner && !donaComoCliente() ? owner.numbers.map(maskNumber) : [], donaNumeros: owner ? owner.numbers.map(maskNumber) : [], donaComoCliente: donaComoCliente(), rascunhosAuto: Boolean(drafter?.enabled), stats: db.stats(), transcricao: transcriber ? transcriber.disponiveis() : [], sync: sync ? sync.info() : null, armazenamento: config.armazenamento || null });
   }));
 
   api.post('/whatsapp/conectar', wrap(async (_req, res) => res.json(await wa.connect())));
@@ -154,6 +157,35 @@ export function createApp({ config, db, wa, ssw, rastreio = { configured: false 
     res.setHeader('Cache-Control', 'private, max-age=86400');
     res.setHeader('Content-Disposition', `${r.tipo.inline && req.query.baixar !== '1' ? 'inline' : 'attachment'}${nome ? `; filename*=UTF-8''${encodeURIComponent(nome)}` : ''}`);
     res.sendFile(r.file, { root: r.root, dotfiles: 'allow' });
+  }));
+  // Transcrição de UM áudio, só quando alguém clica (o áudio daquela mensagem vai ao provedor gratuito; nada mais). Fica guardada.
+  const transcrevendo = new Map();
+  const transcricoesHora = [];
+  api.post('/inbox/:id/transcrever/:mid', needChat, wrap(async (req, res) => {
+    const m = db.getMessage(req.chat.id, req.params.mid);
+    if (!m || m.kind !== 'audio') return res.status(404).json({ erro: 'Áudio não encontrado' });
+    if (!media || !transcriber) return res.status(501).json({ erro: 'Transcrição indisponível' });
+    const refazer = req.body?.refazer === true;
+    const motor = ['google', 'groq'].includes(req.body?.motor) ? req.body.motor : null;
+    const antiga = db.getTranscricao(req.chat.id, m.id);
+    if (antiga && !refazer) return res.json({ ...antiga, cache: true });
+    if (transcrevendo.has(m.id)) return res.status(409).json({ erro: 'Já estou transcrevendo este áudio' });
+    const agora = Date.now();
+    while (transcricoesHora.length && agora - transcricoesHora[0] > 3_600_000) transcricoesHora.shift();
+    if (transcricoesHora.length >= 40) return res.status(429).json({ erro: 'Muitas transcrições nesta hora (limite para proteger a cota gratuita). Tente mais tarde.' });
+    transcrevendo.set(m.id, true);
+    try {
+      let arq;
+      try { arq = await media.get(m.id); } catch (e) { return res.status(e.status || 502).json({ erro: e.message }); }
+      const data = fs.readFileSync(path.join(arq.root, arq.file));
+      transcricoesHora.push(agora);
+      let r;
+      try { r = await transcriber.transcribe({ data, mimetype: m.meta?.mimetype, segundos: m.meta?.seconds || null, motor }); } catch (e) { return res.status(502).json({ erro: e.message }); }
+      const texto = r.semFala ? '[sem fala]' : r.texto;
+      db.saveTranscricao(req.chat.id, m.id, { texto, provedor: r.provedor, modelo: r.modelo, suspeito: r.suspeito, por: req.user });
+      db.audit(req.user, 'transcreveu_audio', `${r.provedor} · ${req.chat.id.split('@')[0].slice(-4)} · #${m.id.slice(-6)}`);
+      res.json({ texto, provedor: r.provedor, modelo: r.modelo, suspeito: r.suspeito });
+    } finally { transcrevendo.delete(m.id); }
   }));
   // Foto de perfil: o servidor busca a imagem (só de hosts do WhatsApp/Uazapi, sem seguir redirecionamentos) e entrega à tela logada.
   const hostUazapi = (() => { try { return new URL(config.uazapi?.url || '').hostname; } catch { return ''; } })();
@@ -357,8 +389,10 @@ async function main() {
   log(numbers.length ? (owner.comoCliente() ? `Número da dona (${numbers.map(maskNumber).join(', ')}) tratado como CLIENTE: entra na caixa e a Kiza não responde sozinha` : `Kiza responde sozinha no WhatsApp só para ${numbers.map(maskNumber).join(', ')}`) :'Kiza não responde sozinha a ninguém no WhatsApp (defina WA_RESPONDER_SOMENTE)');
   const sync = createSync({ wa, db, log, dias: config.sync.dias, cadaMin: config.sync.cadaMin });
   const media = createMedia({ dir: path.join(config.dataDir, 'media'), wa, log });
+  const keyFor = makeKeyResolver(process.env);
+  const transcriber = createTranscriber({ keyFor, modelosGoogle: () => brain.getChain().filter((c) => c.provider === 'google').map((c) => c.model), motores: (process.env.TRANSCRICAO_MOTORES || 'google,groq').split(',').map((x) => x.trim()).filter((x) => ['google', 'groq'].includes(x)), log });
   media.start();
-  const app = createApp({ config, db, wa, ssw, rastreio, brain, owner, drafter, sync, media, log });
+  const app = createApp({ config, db, wa, ssw, rastreio, brain, owner, drafter, sync, media, transcriber, log });
 
   const server = app.listen(config.port, '0.0.0.0', () => log(`no ar na porta ${config.port} (WhatsApp: ${wa.name})`));
   await wa.init().catch((e) => log(`WhatsApp não iniciou: ${e.message}`));
