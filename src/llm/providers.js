@@ -36,10 +36,20 @@ export function normalizeProvider(name) {
   return ALIAS[String(name || '').trim().toLowerCase()] || null;
 }
 
+const KEY_PREFIX = [
+  [/^sk-ant-/, 'anthropic'], [/^gsk_/, 'groq'], [/^nvapi-/, 'nvidia'],
+  [/^sk-or-/, 'openrouter'], [/^vck_/, 'vercel'], [/^(AIza|AQ\.)/, 'google'],
+];
+/** Descobre o provedor pelo formato da chave (usado quando CEREBRO_PROVEDOR está vazio, como na Kiza). */
+export function guessProvider(key) {
+  const k = String(key || '').trim();
+  return KEY_PREFIX.find(([re]) => re.test(k))?.[1] || null;
+}
+
 /** Monta a cadeia [principal, ...fallbacks] a partir do ambiente. Entradas sem chave são ignoradas. */
 export function buildChain(env = process.env) {
   const keyOf = (provider) => env[KEY_ENV[provider]] || '';
-  let main = normalizeProvider(env.CEREBRO_PROVEDOR);
+  let main = normalizeProvider(env.CEREBRO_PROVEDOR) || guessProvider(env.CEREBRO_API_KEY);
   if (!main) main = Object.keys(KEY_ENV).find((p) => keyOf(p)) || null;
 
   const chain = [];

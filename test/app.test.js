@@ -180,3 +180,9 @@ test('backup: gera arquivo legível e respeita a retenção', async () => {
     copy.close(); db.raw.close();
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('cérebro: CEREBRO_PROVEDOR vazio deduz o provedor pelo formato da chave (caso da Kiza)', () => {
+  const env = { CEREBRO_PROVEDOR: '', CEREBRO_MODELO: '', CEREBRO_API_KEY: 'sk-ant-usr-exemplo', GROQ_API_KEY: 'gsk_exemplo' };
+  assert.deepEqual(buildChain(env), [{ provider: 'anthropic', model: 'claude-opus-5-5', apiKey: 'sk-ant-usr-exemplo' }]);
+  assert.equal(buildChain({ CEREBRO_API_KEY: 'gsk_x', CEREBRO_MODELO: 'm' })[0].provider, 'groq');
+});
