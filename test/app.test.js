@@ -13,6 +13,7 @@ import { buildTranscript } from '../src/learn.js';
 import { describeMessage } from '../src/whatsapp/baileys.js';
 import { parseStatus, parseWebhook } from '../src/whatsapp/uazapi.js';
 import { createApp } from '../server.js';
+import { buildSystem } from '../src/kiza.js';
 
 const mem = () => openDb(':memory:');
 
@@ -305,5 +306,16 @@ test('uazapi: mensagem da dona vai para o canal e não é guardada; cliente é g
   assert.deepEqual(tratadas, ['quero a coleta GRU 054200']);
   assert.equal(db.stats().mensagens, 1); // só a do cliente
   await assert.rejects(() => drv.disconnect(), /painel da Uazapi/);
+  db.raw.close();
+});
+
+test('prompt da Kiza: leva o playbook do atendimento, sem dado de cliente, e fica enxuto', () => {
+  const db = openDb(':memory:');
+  const sys = buildSystem(db, 'whatsapp');
+  assert.match(sys, /Como o atendimento trabalha/);
+  assert.match(sys, /RKM 009278/);
+  assert.match(sys, /nunca invente número de coleta/i);
+  assert.ok(!/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/.test(sys), 'sem CNPJ no prompt');
+  assert.ok(sys.length < 8000, 'prompt base enxuto: ' + sys.length);
   db.raw.close();
 });

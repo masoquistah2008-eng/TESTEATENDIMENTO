@@ -75,7 +75,7 @@ export function createTools({ db, ssw, rastreio }) {
       name: 'consultar_rastreio',
       description: 'Consulta o rastreio de uma coleta, NF ou CTRC no banco da Campinense (situação da coleta, CTRC gerado, ocorrências, previsão de entrega, canhoto). Somente leitura. Use para "onde está a NF X?" ou "como está a coleta GRU 054200?". Informe só UM: coleta (ex.: "GRU 054200"), nota_fiscal (apenas o número) ou ctrc. Nunca invente status: se vier vazio, diga que não encontrou.',
       parameters: { type: 'object', properties: {
-        coleta: { type: 'string', description: 'Número da coleta com a unidade, ex.: GRU 054200' },
+        coleta: { type: 'string', description: 'Número da coleta com a unidade (3 letras + 6 dígitos), ex.: GRU 054200 ou RKM 009278' },
         nota_fiscal: { type: 'string', description: 'Número da NF, só dígitos' },
         ctrc: { type: 'string', description: 'CTRC, ex.: GRU103058-2' },
       } },

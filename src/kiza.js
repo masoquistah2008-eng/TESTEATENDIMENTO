@@ -1,4 +1,5 @@
 import * as llm from './llm/index.js';
+import { PLAYBOOK } from './playbook.js';
 
 const KNOWLEDGE_CAP = 6_000; // camadas gratuitas limitam tokens/minuto
 
@@ -22,6 +23,7 @@ export function buildSystem(db, canal = 'site') {
     '- Quando a dona ensinar uma regra ou fato, guarde com salvar_ensinamento.',
     '- Se faltar informação, diga o que falta em uma frase.',
   ];
+  parts.push('\n' + PLAYBOOK);
   if (notes.length) {
     parts.push('\n## Ensinamentos da dona (têm prioridade)');
     for (const n of notes) parts.push(`- ${n.title}: ${n.content}`);
