@@ -550,7 +550,7 @@ test('uazapi: importa conversas antigas (sem grupo nem a dona), em ordem, sem du
   assert.equal(msgs[2].from_me, 1);
   assert.equal(db.getChat('5511911112222@s.whatsapp.net').name, 'Cliente Salvo');
   const nao = db.inbox({ filtro: 'nao_lidos' });
-  assert.equal(nao.length, 1); assert.equal(nao[0].name, 'Sem Salvar'); // só a que a Uazapi marcou como não lida
+  assert.equal(nao.length, 1); assert.equal(nao[0].phone, '5511933334444'); // só a que a Uazapi marcou como não lida
   const again = await drv.importHistory({ conversas: 10 });
   assert.equal(again.novas, 0); // repetir não duplica
   assert.equal(db.stats().mensagens, 5);
