@@ -35,6 +35,15 @@ export function buildSystem(db, canal = 'site') {
     parts.push('\n## Ensinamentos da dona (têm prioridade)');
     for (const n of notes) parts.push(`- ${n.title}: ${n.content}`);
   }
+  const exemplos = db.learnExamples?.(5) || [];
+  if (exemplos.length) {
+    parts.push('\n## Exemplos validados pela equipe (responda neste jeito)');
+    for (const e of exemplos) {
+      const ult = String(e.contexto).split('\n').filter((l) => /\] Cliente:/.test(l)).pop() || '';
+      const msg = ult.replace(/^\[[^\]]*\]\s*Cliente:\s*/, '').slice(0, 200);
+      parts.push(`- Cliente: "${msg}" → Resposta certa: "${String(e.correcao || e.resposta || '').slice(0, 300)}"`);
+    }
+  }
   if (k) {
     const c = k.content.length > KNOWLEDGE_CAP ? k.content.slice(0, KNOWLEDGE_CAP) + '\n…(cortado)' : k.content;
     parts.push('\n## O que já aprendi com as conversas (manual vivo)\n' + c);

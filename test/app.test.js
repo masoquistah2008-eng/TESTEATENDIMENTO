@@ -15,6 +15,7 @@ import { parseStatus, parseWebhook } from '../src/whatsapp/uazapi.js';
 import { createApp } from '../server.js';
 import { buildSystem } from '../src/kiza.js';
 import { createDrafter } from '../src/drafter.js';
+import { analyzeChat, generateLearnCards, parseJsonLoose } from '../src/assist.js';
 
 const mem = () => openDb(':memory:');
 
@@ -369,4 +370,149 @@ test('rascunhos automáticos: só prepara (nunca envia), ignora interno/grupo/j�
   const off = createDrafter({ db, getChain: () => [], tools, enabled: false, runFn });
   assert.equal(off.notify({ chatId: '5511911112222@s.whatsapp.net', ts: t }), false); // desligado por padrão
   db.raw.close();
+});
+
+test('caixa de entrada: não lidas, marcar lida/não lida, favorita, responsável e busca', () => {
+  const db = mem();
+  const t = db.now();
+  db.saveMessage({ id: 'a1', chatId: '5511911112222@s.whatsapp.net', ts: t - 20, text: 'quero coleta', chatName: 'Cliente A', phone: '5511911112222' });
+  db.saveMessage({ id: 'a2', chatId: '5511911112222@s.whatsapp.net', ts: t - 10, text: 'NF 123' });
+  db.saveMessage({ id: 'b1', chatId: '5511933334444@s.whatsapp.net', ts: t - 5, text: 'bom dia', chatName: 'Cliente B', phone: '5511933334444' });
+  db.saveMessage({ id: 'g1', chatId: '120@g.us', ts: t, text: 'grupo', isGroup: true });
+  assert.equal(db.inbox({ filtro: 'nao_lidos' }).length, 2); // grupo fica de fora
+  assert.equal(db.inbox({ filtro: 'nao_lidos' }).find((c) => c.name === 'Cliente A').unread, 2);
+  assert.equal(db.inboxCounts().nao_lidos, 2);
+  db.markRead('5511911112222@s.whatsapp.net');
+  assert.equal(db.inboxCounts().nao_lidos, 1);
+  db.saveMessage({ id: 'a3', chatId: '5511911112222@s.whatsapp.net', ts: t + 1, text: 'e aí?' });
+  assert.equal(db.inbox({ filtro: 'nao_lidos' }).find((c) => c.name === 'Cliente A').unread, 1); // só a nova
+  db.saveMessage({ id: 'a4', chatId: '5511911112222@s.whatsapp.net', fromMe: true, ts: t + 2, text: 'já vi' });
+  db.markRead('5511911112222@s.whatsapp.net');
+  db.markUnread('5511911112222@s.whatsapp.net');
+  assert.equal(db.inbox({ filtro: 'nao_lidos' }).find((c) => c.name === 'Cliente A').unread, 1); // "não lida" manual
+  db.setStarred('5511933334444@s.whatsapp.net', true); db.setAssigned('5511933334444@s.whatsapp.net', 'Luiz');
+  const m = db.inbox({ filtro: 'marcados' });
+  assert.equal(m.length, 1); assert.equal(m[0].assigned_to, 'Luiz');
+  assert.equal(db.inbox({ q: 'coleta' }).length, 1);
+  assert.equal(db.inbox({ q: '%' }).length, 0); // curinga é escapado
+  assert.equal(db.inbox({ filtro: 'todos' })[0].last_text, 'já vi'); // mais recente primeiro
+  db.raw.close();
+});
+
+test('banco antigo ganha as colunas novas e o que já existia conta como lido', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kiza-mig-'));
+  try {
+    const f = path.join(dir, 'velho.db');
+    const old = new DatabaseSync(f);
+    old.exec("CREATE TABLE chats (id TEXT PRIMARY KEY, name TEXT, phone TEXT, is_group INTEGER NOT NULL DEFAULT 0, last_ts INTEGER NOT NULL DEFAULT 0); INSERT INTO chats (id, name, last_ts) VALUES ('x@s.whatsapp.net', 'Velho', 100);");
+    old.close();
+    const db = openDb(f);
+    assert.equal(db.inbox({ filtro: 'todos' })[0].unread, 0);
+    assert.equal(db.getChat('x@s.whatsapp.net').assigned_to, null);
+    db.raw.close();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('http: equipe, enviar pela caixa de entrada (assina, guarda e marca lida), responsável fora da equipe e kiza sem IA', async () => {
+  await withServer(async ({ base, db, sent }) => {
+    const chat = '5511911112222@s.whatsapp.net';
+    db.saveMessage({ id: 'm1', chatId: chat, ts: db.now(), text: 'oi, coleta?', chatName: 'Cliente A', phone: '5511911112222' });
+    const h = { ...H, cookie: await login(base) };
+    const j = (r) => r.json();
+    assert.deepEqual((await fetch(`${base}/api/equipe`, { headers: h }).then(j)).nomes, []);
+    await fetch(`${base}/api/equipe`, { method: 'PUT', headers: h, body: JSON.stringify({ nomes: ['Luiz', ' Ana ', 'Luiz'] }) });
+    assert.deepEqual((await fetch(`${base}/api/equipe`, { headers: h }).then(j)).nomes, ['Luiz', 'Ana']);
+
+    const lista = await fetch(`${base}/api/inbox?filtro=nao_lidos`, { headers: h }).then(j);
+    assert.equal(lista.itens.length, 1); assert.equal(lista.contagem.nao_lidos, 1);
+
+    const e = `${base}/api/inbox/${encodeURIComponent(chat)}`;
+    assert.equal((await fetch(`${e}/enviar`, { method: 'POST', headers: h, body: JSON.stringify({ texto: '  ' }) })).status, 400);
+    const ok = await fetch(`${e}/enviar`, { method: 'POST', headers: h, body: JSON.stringify({ texto: 'Olá, Bom dia!', autor: 'Luiz', assinar: true }) });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(sent, [[chat, '*Luiz:*\n\nOlá, Bom dia!']]);
+    const det = await fetch(e, { headers: h }).then(j);
+    assert.equal(det.mensagens.at(-1).from_me, 1); assert.equal(det.mensagens.at(-1).text, '*Luiz:*\n\nOlá, Bom dia!');
+    assert.equal((await fetch(`${base}/api/inbox?filtro=nao_lidos`, { headers: h }).then(j)).itens.length, 0); // enviar marca como lida
+
+    assert.equal((await fetch(`${e}/marcar`, { method: 'POST', headers: h, body: JSON.stringify({ responsavel: 'Intruso' }) })).status, 400);
+    const r = await fetch(`${e}/marcar`, { method: 'POST', headers: h, body: JSON.stringify({ responsavel: 'Ana', favorita: true }) }).then(j);
+    assert.equal(r.conversa.assigned_to, 'Ana'); assert.equal(r.conversa.starred, 1);
+    assert.equal((await fetch(`${base}/api/inbox/${encodeURIComponent('120@g.us')}`, { headers: h })).status, 404);
+    assert.equal((await fetch(`${e}/kiza`, { method: 'POST', headers: h, body: '{}' })).status, 502); // IA não configurada
+    assert.equal((await fetch(`${base}/api/inbox`)).status, 401); // exige login
+  });
+});
+
+test('Kiza ao lado da equipe: analisa a conversa (JSON), só lê, guarda em cache e tolera resposta fora do formato', async () => {
+  const db = mem();
+  const chat = '5511911112222@s.whatsapp.net';
+  db.saveMessage({ id: 'm1', chatId: chat, ts: db.now(), text: 'Bom dia, preciso de coleta. NF 5566', chatName: 'Cliente A' });
+  let chamadas = 0; let nomes;
+  const runFn = async ({ system, history, tools, executeTool }) => {
+    chamadas++; nomes = tools.map((d) => d.name);
+    await assert.rejects(() => executeTool('salvar_ensinamento', {}), /não permitida/);
+    assert.match(system, /RASCUNHOS de resposta/); assert.match(history[0].content, /Cliente: Bom dia/);
+    return '```json\n{"intencao":"pedir_coleta","rotulo":"Pedir coleta","resumo":"Cliente quer coleta","dados":{"NF":"5566","Vazio":""},"faltando":["Endereço com CEP"],"sugestao":"**Olá, Bom dia!** Qual o endereço?","precisa_pessoa":false}\n```';
+  };
+  const tools = { defs: [{ name: 'salvar_ensinamento' }, { name: 'consultar_rastreio' }], execute: async () => '{}' };
+  const chain = [{ provider: 'groq', model: 'm', apiKey: 'k' }];
+  const a = await analyzeChat({ db, chatId: chat, chain, tools, runFn });
+  assert.deepEqual(nomes, ['consultar_rastreio']);
+  assert.equal(a.rotulo, 'Pedir coleta'); assert.deepEqual(a.dados, { NF: '5566' }); assert.deepEqual(a.faltando, ['Endereço com CEP']);
+  assert.equal(a.sugestao, '*Olá, Bom dia!* Qual o endereço?');
+  const b = await analyzeChat({ db, chatId: chat, chain, tools, runFn });
+  assert.equal(b.cache, true); assert.equal(chamadas, 1); // sem mensagem nova: usa o cache
+  db.saveMessage({ id: 'm2', chatId: chat, ts: db.now() + 1, text: 'Rua X, 10' });
+  await analyzeChat({ db, chatId: chat, chain, tools, runFn });
+  assert.equal(chamadas, 2);
+  const c = await analyzeChat({ db, chatId: chat, chain, tools, force: true, runFn: async () => 'só texto, sem json' });
+  assert.equal(c.rotulo, 'Não identificado'); assert.equal(c.sugestao, 'só texto, sem json');
+  await assert.rejects(() => analyzeChat({ db, chatId: chat, chain: [], tools, runFn, force: true }), /não está configurada/);
+  assert.equal(parseJsonLoose('lixo {"a":1} lixo').a, 1); assert.equal(parseJsonLoose('sem json'), null);
+  db.raw.close();
+});
+
+test('Kiza-Learn: gera perguntas de conversas já respondidas, aceita certo/corrigido e vira exemplo no prompt', async () => {
+  const db = mem(); const t = db.now();
+  const chat = '5511911112222@s.whatsapp.net';
+  db.saveMessage({ id: 'c1', chatId: chat, ts: t, text: 'Gostaria de solicitar coleta', chatName: 'Cliente A' });
+  db.saveMessage({ id: 'r1', chatId: chat, fromMe: true, ts: t + 5, text: 'Olá, Bom dia! Como está embalado?' });
+  db.saveMessage({ id: 'i1', chatId: '5511900000000@s.whatsapp.net', ts: t, text: 'mensagem interna', chatName: 'Mateus Ti' });
+  db.saveMessage({ id: 'i2', chatId: '5511900000000@s.whatsapp.net', fromMe: true, ts: t + 1, text: 'ok' });
+  const runFn = async ({ history }) => { assert.match(history[0].content, /Cliente: Gostaria de solicitar coleta/); assert.ok(!/Atendimento: Olá/.test(history[0].content), 'não vê a resposta real'); return '{"entendi":"Quer pedir coleta","resposta":"Olá! Qual o endereço?"}'; };
+  const tools = { defs: [], execute: async () => '' };
+  const chain = [{ provider: 'groq', model: 'm', apiKey: 'k' }];
+  const n = await generateLearnCards({ db, chain, tools, n: 3, ignorar: ['Mateus'], runFn });
+  assert.equal(n, 1); // a conversa interna ficou de fora
+  assert.equal(await generateLearnCards({ db, chain, tools, n: 3, ignorar: ['Mateus'], runFn }), 0); // não repete
+  const [card] = db.listLearnCards('pending');
+  assert.equal(card.entendi, 'Quer pedir coleta'); assert.equal(card.real_reply, 'Olá, Bom dia! Como está embalado?');
+  assert.ok(db.decideLearnCard(card.id, 'corrigido', { correcao: 'Olá, Bom dia! Qual o endereço e a medida da caixa?', por: 'Luiz' }));
+  assert.equal(db.decideLearnCard(card.id, 'certo'), false); // já decidida
+  assert.deepEqual(db.learnStats(), { pending: 0, certo: 0, corrigido: 1, pulado: 0 });
+  const sys = buildSystem(db, 'rascunho');
+  assert.match(sys, /Exemplos validados pela equipe/);
+  assert.match(sys, /Gostaria de solicitar coleta/); assert.match(sys, /Qual o endereço e a medida da caixa/);
+  db.raw.close();
+});
+
+test('http: Kiza-Learn responde (certo, pular, corrigir exige texto)', async () => {
+  await withServer(async ({ base, db }) => {
+    const chat = '5511911112222@s.whatsapp.net';
+    db.saveMessage({ id: 'c1', chatId: chat, ts: 1, text: 'oi', chatName: 'Cliente A' });
+    const ids = [1, 2, 3].map((i) => db.addLearnCard({ chatId: chat, msgId: `m${i}`, contexto: '[01/01 10:00] Cliente: oi', entendi: 'x', resposta: 'y', realReply: 'z' }));
+    const h = { ...H, cookie: await login(base) };
+    const post = (id, body) => fetch(`${base}/api/kizalearn/${id}/responder`, { method: 'POST', headers: h, body: JSON.stringify(body) });
+    const lista = await fetch(`${base}/api/kizalearn`, { headers: h }).then((r) => r.json());
+    assert.equal(lista.cartas.length, 3); assert.equal(lista.cartas[0].conversa, 'Cliente A');
+    assert.equal((await post(ids[0], { resultado: 'certo', autor: 'Ana' })).status, 200);
+    assert.equal((await post(ids[1], { resultado: 'pular' })).status, 200);
+    assert.equal((await post(ids[2], { resultado: 'corrigir', correcao: ' ' })).status, 400);
+    assert.equal((await post(ids[2], { resultado: 'corrigir', correcao: 'Resposta certa' })).status, 200);
+    assert.equal((await post(999, { resultado: 'certo' })).status, 404);
+    assert.deepEqual((await fetch(`${base}/api/kizalearn`, { headers: h }).then((r) => r.json())).stats, { pending: 0, certo: 1, corrigido: 1, pulado: 1 });
+  });
 });

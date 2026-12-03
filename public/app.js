@@ -1,6 +1,6 @@
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-let tab = 'conversar';
+let tab = 'conversas';
 let pollTimer = null;
 
 async function api(path, { method = 'GET', body } = {}) {
@@ -38,9 +38,10 @@ const label = (c) => c.name || (c.phone ? '+' + c.phone : c.id);
 function showLogin() { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); clearInterval(pollTimer); $('#senha').focus(); }
 async function showApp() {
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
-  await Promise.all([refreshStatus(), loadChatHistory()]);
+  await Promise.all([refreshStatus(), loadChatHistory(), loadTeam(true)]);
+  await loadInbox(true).catch(() => {});
   clearInterval(pollTimer);
-  pollTimer = setInterval(() => refreshStatus().catch(() => {}), 3000);
+  pollTimer = setInterval(() => { refreshStatus().catch(() => {}); pollInbox().catch(() => {}); }, 3000);
 }
 $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault(); $('#login-erro').textContent = '';
@@ -55,6 +56,11 @@ $('#tabs').addEventListener('click', (e) => {
   tab = b.dataset.tab;
   $$('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   $$('.tab').forEach((s) => s.classList.toggle('hidden', s.id !== 'tab-' + tab));
+  $('#top-title').textContent = b.dataset.title || b.textContent.trim();
+  $('#top-sub').textContent = b.dataset.title || '';
+  $('#top-kz').classList.toggle('hidden', tab !== 'conversas');
+  if (tab === 'conversas') loadInbox().catch(() => {});
+  if (tab === 'kizalearn') loadKl();
   if (tab === 'aprendizado') loadLearning();
   if (tab === 'aprovacoes') loadApprovals();
   if (tab === 'cerebro') loadBrain();
@@ -70,6 +76,7 @@ async function refreshStatus() {
   const s = await api('/status');
   const wa = s.whatsapp; const [txt, cls] = STATE[wa.state] || STATE.disconnected;
   $('#wa-dot').className = 'dot ' + (cls === 'ok' ? '' : cls);
+  $('#top-wa').className = 'pill ' + (cls === 'ok' ? '' : cls); $('#top-wa').textContent = 'WhatsApp · ' + txt.replace('Aguardando leitura do QR Code', 'QR pendente');
   $('#wa-estado').textContent = txt + (wa.me ? ` · número final ${String(wa.me).slice(-4)}` : '');
   $('#wa-erro').textContent = wa.error || '';
   const showQr = wa.state === 'qr' && wa.qr;
@@ -218,6 +225,246 @@ $('#pendentes').addEventListener('click', async (e) => {
     else return;
     loadApprovals(); refreshStatus().catch(() => {});
   } catch (err) { $('.erro', box).textContent = err.message; e.target.disabled = false; }
+});
+
+// ---------- equipe / quem sou eu ----------
+let equipe = [];
+let eu = localStorage.getItem('kiza_eu') || '';
+const initials = (n) => String(n || '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || '?';
+const nomesDoCampo = () => [...new Set($('#eq-nomes').value.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean))].slice(0, 10);
+function paintMe() { $('#me-btn').textContent = eu ? initials(eu) : '?'; $('#me-btn').title = eu ? `Você: ${eu} (clique para trocar)` : 'Quem é você?'; }
+function fillEq() {
+  const nomes = nomesDoCampo(); const atual = $('#eq-eu').value || eu;
+  $('#eq-eu').innerHTML = nomes.map((n) => `<option>${esc(n)}</option>`).join('');
+  $('#eq-eu').value = nomes.includes(atual) ? atual : nomes[0] || '';
+}
+function openTeamDialog() { $('#eq-nomes').value = equipe.join(', '); $('#eq-erro').textContent = ''; fillEq(); if (!$('#dlg-equipe').open) $('#dlg-equipe').showModal(); }
+async function loadTeam(ask) {
+  equipe = (await api('/equipe').catch(() => ({ nomes: [] }))).nomes;
+  if (eu && equipe.length && !equipe.includes(eu)) eu = '';
+  paintMe();
+  if (ask && (!equipe.length || !eu)) openTeamDialog();
+}
+$('#eq-nomes').addEventListener('input', fillEq);
+$('#me-btn').addEventListener('click', openTeamDialog);
+$('#eq-cancelar').addEventListener('click', () => $('#dlg-equipe').close());
+$('#eq-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const nomes = nomesDoCampo();
+  if (!nomes.length) { $('#eq-erro').textContent = 'Escreva pelo menos um nome.'; return; }
+  try {
+    equipe = (await api('/equipe', { method: 'PUT', body: { nomes } })).nomes;
+    eu = $('#eq-eu').value || equipe[0]; localStorage.setItem('kiza_eu', eu);
+    paintMe(); $('#dlg-equipe').close(); renderDetalhes();
+  } catch (err) { $('#eq-erro').textContent = err.message; }
+});
+
+// ---------- conversas (caixa de entrada da equipe) ----------
+const ib = { filtro: 'nao_lidos', q: '', itens: [], sel: null, last: '', marcadas: new Set(), conversa: null, ai: null };
+const enc = encodeURIComponent;
+const CORES = [['#fde8c8', '#92400e'], ['#dbeafe', '#1e40af'], ['#dcfce7', '#166534'], ['#fce7f3', '#9d174d'], ['#ede9fe', '#5b21b6'], ['#fee2e2', '#991b1b'], ['#cffafe', '#155e75']];
+const cor = (s) => CORES[[...String(s)].reduce((a, c) => a + c.charCodeAt(0), 0) % CORES.length];
+const fone = (p) => '+' + String(p).replace(/^(\d{2})(\d{2})(\d{4,5})(\d{4})$/, '$1 $2 $3-$4');
+const nomeDe = (c) => c.name || (c.phone ? fone(c.phone) : c.id);
+const iniciais = (c) => (c.name ? initials(c.name.replace(/[^\p{L}\p{N} ]/gu, '')) : String(c.phone || '??').slice(-2));
+const avatar = (c) => { const [bg, fg] = cor(c.id); return `<span class="av" style="background:${bg};color:${fg}">${esc(iniciais(c))}</span>`; };
+const hora = (ts) => { const d = new Date(ts * 1000); const h = new Date(); return d.toDateString() === h.toDateString() ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }); };
+const wpp = (s) => esc(s).replace(/\*([^*\n]+)\*/g, '<b>$1</b>');
+
+function setUnread(n) {
+  $('#badge-inbox').textContent = n; $('#badge-inbox').classList.toggle('hidden', !n);
+  $('#ib-n').textContent = n; $('#ib-n').classList.toggle('hidden', !n);
+}
+async function loadInbox(primeira = false) {
+  const r = await api(`/inbox?filtro=${ib.filtro}&q=${enc(ib.q)}`);
+  if (primeira && ib.filtro === 'nao_lidos' && !r.contagem.nao_lidos) { ib.filtro = 'todos'; syncFiltro(); return loadInbox(); }
+  ib.itens = r.itens;
+  // a conversa aberta continua em "Não lidos" até você trocar de conversa (como no WhatsApp)
+  if (ib.filtro === 'nao_lidos' && !ib.q && ib.sel && ib.pinned?.id === ib.sel && !ib.itens.some((c) => c.id === ib.sel)) ib.itens.unshift({ ...ib.pinned, unread: 0 });
+  setUnread(r.contagem.nao_lidos); renderList();
+}
+function syncFiltro() { $$('#ib-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.f === ib.filtro)); }
+function renderList() {
+  $('#ib-itens').innerHTML = ib.itens.map((c) => `
+    <div class="ib-item ${c.unread ? 'unread' : ''} ${c.id === ib.sel ? 'sel' : ''}" data-id="${esc(c.id)}">
+      <input type="checkbox" class="ck" ${ib.marcadas.has(c.id) ? 'checked' : ''} aria-label="Selecionar">
+      ${avatar(c)}
+      <div class="t"><b>${esc(nomeDe(c))}</b><span>${esc((c.last_from_me ? 'Você: ' : '') + (c.last_text || '').replace(/\s+/g, ' '))}</span></div>
+      <div class="r"><time>${hora(c.last_ts)}</time>${c.unread ? `<span class="n">${c.unread}</span>` : c.assigned_to ? `<span class="resp">${esc(c.assigned_to)}</span>` : ''}<span class="st ${c.starred ? 'on' : ''}" data-star title="Marcar">${c.starred ? '★' : '☆'}</span></div>
+    </div>`).join('') || '<p class="muted small" style="padding:14px">Nenhuma conversa aqui.</p>';
+  $('#ib-lidas').classList.toggle('hidden', !ib.marcadas.size);
+}
+$('#ib-tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-f]'); if (!b) return; ib.filtro = b.dataset.f; syncFiltro(); loadInbox().catch(() => {}); });
+let buscaT;
+$('#ib-busca').addEventListener('input', (e) => { clearTimeout(buscaT); buscaT = setTimeout(() => { ib.q = e.target.value; if (ib.q && ib.filtro === 'nao_lidos') { ib.filtro = 'todos'; syncFiltro(); } loadInbox().catch(() => {}); }, 300); });
+$('#ib-selall').addEventListener('change', (e) => { ib.marcadas = new Set(e.target.checked ? ib.itens.map((c) => c.id) : []); renderList(); });
+$('#ib-lidas').addEventListener('click', async () => {
+  await Promise.all([...ib.marcadas].map((id) => api(`/inbox/${enc(id)}/marcar`, { method: 'POST', body: { lida: true } }).catch(() => {})));
+  ib.marcadas.clear(); $('#ib-selall').checked = false; loadInbox();
+});
+$('#ib-itens').addEventListener('click', async (e) => {
+  const it = e.target.closest('.ib-item'); if (!it) return; const id = it.dataset.id;
+  if (e.target.matches('.ck')) { e.target.checked ? ib.marcadas.add(id) : ib.marcadas.delete(id); $('#ib-lidas').classList.toggle('hidden', !ib.marcadas.size); return; }
+  if (e.target.matches('[data-star]')) { const c = ib.itens.find((x) => x.id === id); await api(`/inbox/${enc(id)}/marcar`, { method: 'POST', body: { favorita: !c.starred } }); loadInbox(); if (id === ib.sel) openChat(id, { silencioso: true }); return; }
+  openChat(id);
+});
+
+async function openChat(id, { silencioso = false } = {}) {
+  ib.sel = id; if (!silencioso) { ib.last = ''; ib.ai = null; ib.pinned = ib.itens.find((c) => c.id === id) || ib.pinned; }
+  $('#tab-conversas').classList.add('chat-open');
+  $('#ib-vazio').classList.add('hidden'); $('#ib-chat').classList.remove('hidden');
+  const r = await api('/inbox/' + enc(id));
+  ib.conversa = r.conversa; renderChat(r.mensagens, !silencioso);
+  if (!silencioso) {
+    $('#kz-corpo').innerHTML = '<div id="kz-ai"></div><div id="kz-det"></div>'; renderDetalhes();
+    runKiza(false);
+    $('#ib-txt').focus();
+  }
+  await api(`/inbox/${enc(id)}/marcar`, { method: 'POST', body: { lida: true } }).catch(() => {});
+  loadInbox().catch(() => {});
+}
+function renderChat(msgs, rolar) {
+  const c = ib.conversa;
+  $('#ch-av').outerHTML = avatar(c).replace('class="av"', 'id="ch-av" class="av"');
+  $('#ch-nome').textContent = nomeDe(c); $('#ch-fone').textContent = c.name && c.phone ? fone(c.phone) : '';
+  $('#ch-star').textContent = c.starred ? '★' : '☆';
+  const box = $('#ib-msgs');
+  const perto = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  let dia = ''; const out = [];
+  for (const m of msgs) {
+    const d = new Date(m.ts * 1000).toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
+    if (d !== dia) { dia = d; out.push(`<div class="dia">${d}</div>`); }
+    out.push(`<div class="mb ${m.from_me ? 'me' : ''}">${wpp(m.text)}<span class="h">${new Date(m.ts * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span></div>`);
+  }
+  box.innerHTML = out.join('');
+  if (rolar || perto) box.scrollTop = box.scrollHeight;
+  const ult = msgs[msgs.length - 1];
+  ib.last = ult ? `${ult.id}:${msgs.length}` : '';
+  ib.ultDoCliente = Boolean(ult && !ult.from_me);
+}
+$('#ch-star').addEventListener('click', async () => { if (!ib.sel) return; const r = await api(`/inbox/${enc(ib.sel)}/marcar`, { method: 'POST', body: { favorita: !ib.conversa.starred } }); ib.conversa = r.conversa; $('#ch-star').textContent = r.conversa.starred ? '★' : '☆'; loadInbox(); });
+$('#ch-unread').addEventListener('click', async () => { if (!ib.sel) return; await api(`/inbox/${enc(ib.sel)}/marcar`, { method: 'POST', body: { lida: false } }); loadInbox(); });
+$('#ib-voltar').addEventListener('click', () => { $('#tab-conversas').classList.remove('chat-open'); });
+
+$('#ib-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const texto = $('#ib-txt').value.trim(); if (!texto || !ib.sel) return;
+  if (!eu) { openTeamDialog(); return; }
+  $('#ib-erro').textContent = ''; $('#ib-enviar').disabled = true;
+  try {
+    await api(`/inbox/${enc(ib.sel)}/enviar`, { method: 'POST', body: { texto, autor: eu, assinar: $('#ib-assinar').checked } });
+    $('#ib-txt').value = ''; await openChat(ib.sel, { silencioso: true });
+    $('#ib-msgs').scrollTop = $('#ib-msgs').scrollHeight;
+  } catch (err) { $('#ib-erro').textContent = err.message; }
+  $('#ib-enviar').disabled = false; $('#ib-txt').focus();
+});
+$('#ib-txt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#ib-form').requestSubmit(); } });
+
+// atualização automática (a cada 3 s, só na aba Conversas)
+let kzTimer;
+async function pollInbox() {
+  if (tab !== 'conversas' || document.hidden) return;
+  await loadInbox();
+  if (!ib.sel) return;
+  const r = await api('/inbox/' + enc(ib.sel));
+  const ult = r.mensagens[r.mensagens.length - 1];
+  const marca = ult ? `${ult.id}:${r.mensagens.length}` : '';
+  if (marca !== ib.last) {
+    ib.conversa = r.conversa; renderChat(r.mensagens, false);
+    api(`/inbox/${enc(ib.sel)}/marcar`, { method: 'POST', body: { lida: true } }).catch(() => {});
+    if (ib.ultDoCliente) { clearTimeout(kzTimer); kzTimer = setTimeout(() => runKiza(true), 5000); } // cliente escreveu: a Kiza relê
+  }
+}
+
+// ---------- painel da Kiza (sugestão + dados) ----------
+async function runKiza(forcar) {
+  const id = ib.sel; if (!id) return;
+  const ai = $('#kz-ai'); if (!ai) return;
+  if (!ib.ai || forcar === 'visivel') ai.innerHTML = '<p class="spin">Lendo a conversa…</p>';
+  $('#kz-atualizar').disabled = true;
+  try {
+    const d = await api(`/inbox/${enc(id)}/kiza`, { method: 'POST', body: { forcar: forcar === true || forcar === 'visivel' } });
+    if (ib.sel !== id) return;
+    ib.ai = d; renderKiza(d);
+  } catch (e) { if (ib.sel === id && $('#kz-ai')) $('#kz-ai').innerHTML = `<p class="erro">Não consegui ler agora: ${esc(e.message)}</p>`; }
+  $('#kz-atualizar').disabled = false;
+}
+function renderKiza(d) {
+  const dados = Object.entries(d.dados || {});
+  $('#kz-ai').innerHTML = `
+    <div class="kz-sec"><h4>O que o cliente quer</h4><div class="b">
+      <span class="chip">${esc(d.rotulo || 'Não identificado')}</span>${d.precisa_pessoa ? ' <span class="chip warn">melhor uma pessoa resolver</span>' : ''}
+      ${d.resumo ? `<p style="margin:8px 0 0">${esc(d.resumo)}</p>` : ''}</div></div>
+    <div class="kz-sec"><h4>Sugestão de resposta</h4><div class="b">
+      ${d.sugestao ? `<div class="kz-sug">${wpp(d.sugestao)}</div><div class="row"><button class="primary small" id="kz-usar" type="button">Usar na resposta</button><button class="ghost small" id="kz-copiar" type="button">Copiar</button></div>` : '<p class="muted small" style="margin:0">Sem resposta necessária por enquanto.</p>'}</div></div>
+    ${dados.length ? `<div class="kz-sec"><h4>Dados</h4><div class="b"><dl class="kv">${dados.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div></div>` : ''}
+    ${d.faltando?.length ? `<div class="kz-sec"><h4>Falta pedir</h4><div class="b"><ul>${d.faltando.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div></div>` : ''}
+    <p class="muted small">Atualizado ${when(d.atualizado_em)} · a Kiza pode errar, confira antes de enviar.</p>`;
+}
+function renderDetalhes() {
+  const box = $('#kz-det'); if (!box || !ib.conversa) return;
+  const c = ib.conversa;
+  box.innerHTML = `<div class="kz-sec"><h4>Detalhes do contato</h4><div class="b">
+    <dl class="kv"><dt>Telefone</dt><dd>${c.phone ? esc(fone(c.phone)) : '—'}</dd>
+    <dt>Responsável</dt><dd><select id="kz-resp"><option value="">Não atribuído</option>${equipe.map((n) => `<option ${n === c.assigned_to ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></dd>
+    ${ib.ai?.rotulo ? `<dt>Tag</dt><dd><span class="chip">${esc(ib.ai.rotulo)}</span></dd>` : ''}</dl></div></div>`;
+}
+$('#kz-corpo').addEventListener('click', async (e) => {
+  if (e.target.id === 'kz-usar') { $('#ib-txt').value = ib.ai.sugestao; $('#ib-txt').focus(); $('#kz-panel').classList.remove('open'); }
+  if (e.target.id === 'kz-copiar') { try { await navigator.clipboard.writeText(ib.ai.sugestao); e.target.textContent = 'Copiado'; } catch { /* sem permissão */ } }
+});
+$('#kz-corpo').addEventListener('change', async (e) => {
+  if (e.target.id !== 'kz-resp' || !ib.sel) return;
+  try { const r = await api(`/inbox/${enc(ib.sel)}/marcar`, { method: 'POST', body: { responsavel: e.target.value } }); ib.conversa = r.conversa; loadInbox(); } catch (err) { alert(err.message); }
+});
+$('#kz-atualizar').addEventListener('click', () => runKiza('visivel'));
+$('#top-kz').addEventListener('click', () => $('#kz-panel').classList.toggle('open'));
+$('#kz-fechar').addEventListener('click', () => $('#kz-panel').classList.remove('open'));
+
+// ---------- Kiza-Learn ----------
+let klAuto = false;
+function klStats(s) {
+  $('#kl-stats').innerHTML = [['Perguntas na fila', s.pending], ['Kiza acertou', s.certo], ['Corrigidas', s.corrigido], ['Puladas', s.pulado]].map(([k, v]) => `<div class="stat">${esc(k)}<b>${v}</b></div>`).join('');
+}
+async function loadKl() {
+  $('#kl-erro').textContent = '';
+  const r = await api('/kizalearn').catch((e) => { $('#kl-erro').textContent = e.message; return null; });
+  if (!r) return;
+  klStats(r.stats);
+  if (r.cartas.length) { renderCarta(r.cartas[0]); return; }
+  $('#kl-card').innerHTML = '<div class="card"><p class="muted">Nenhuma pergunta na fila.</p></div>';
+  if (!klAuto) { klAuto = true; gerarKl(); }
+}
+async function gerarKl() {
+  const b = $('#kl-gerar'); b.disabled = true; $('#kl-erro').textContent = ''; $('#kl-card').innerHTML = '<div class="card"><p class="spin">A Kiza está escolhendo conversas e pensando nas respostas…</p></div>';
+  try {
+    const r = await api('/kizalearn/gerar', { method: 'POST' });
+    if (!r.criados) $('#kl-erro').textContent = 'Não achei conversas novas em que a equipe já tenha respondido.';
+  } catch (e) { $('#kl-erro').textContent = e.message; }
+  b.disabled = false; loadKl();
+}
+$('#kl-gerar').addEventListener('click', gerarKl);
+function renderCarta(c) {
+  const linhas = String(c.contexto).split('\n').map((l) => l.match(/^\[(.+?)\]\s*(Cliente|Atendimento):\s*(.*)$/)).filter(Boolean);
+  $('#kl-card').innerHTML = `<div class="card" data-id="${c.id}">
+    <div class="muted small">Conversa com ${esc(c.conversa || 'cliente')}</div>
+    <div class="kl-ctx">${linhas.map((m) => `<div class="mb ${m[2] === 'Atendimento' ? 'me' : ''}">${wpp(m[3])}<span class="h">${esc(m[1])}</span></div>`).join('')}</div>
+    <div class="kl-box"><b>Eu entendi:</b> ${esc(c.entendi || '—')}</div>
+    <div class="kl-box"><b>Eu responderia:</b>\n${wpp(c.resposta || '—')}</div>
+    ${c.real_reply ? `<details><summary>Como a equipe respondeu de verdade</summary><div class="kl-box real">${wpp(c.real_reply)}</div></details>` : ''}
+    <p><b>Está certo?</b></p>
+    <div class="row"><button class="primary" data-r="certo">✅ Está certo</button><button data-r="corrigir">✏️ Corrigir</button><button class="ghost" data-r="pular">Pular</button></div>
+    <div id="kl-fix" class="hidden"><label for="kl-txt">Como seria a resposta certa?</label><textarea id="kl-txt" rows="4"></textarea><button class="primary" data-r="salvar">Salvar correção</button></div>
+    <p class="erro" id="kl-e2"></p></div>`;
+  $('#kl-txt').value = c.real_reply || '';
+}
+$('#kl-card').addEventListener('click', async (e) => {
+  const r = e.target.dataset.r; const box = e.target.closest('[data-id]'); if (!r || !box) return;
+  if (r === 'corrigir') { $('#kl-fix').classList.remove('hidden'); $('#kl-txt').focus(); return; }
+  const body = { autor: eu, resultado: r === 'salvar' ? 'corrigir' : r };
+  if (r === 'salvar') body.correcao = $('#kl-txt').value;
+  try { await api(`/kizalearn/${box.dataset.id}/responder`, { method: 'POST', body }); loadKl(); }
+  catch (err) { $('#kl-e2').textContent = err.message; }
 });
 
 // ---------- início ----------

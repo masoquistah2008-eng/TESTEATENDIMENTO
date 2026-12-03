@@ -18,6 +18,13 @@ Você ──▶ site ──▶ Kiza (cérebro CEREBRO_*) ──ferramentas──
 
 Ferramentas da Kiza: `listar_conversas`, `ver_conversa`, `buscar_mensagens`, `salvar_ensinamento`, `propor_envio` (só rascunho) e, se `SSW_API_URL`/`SSW_API_KEY` estiverem definidas, `consultar_nota_ssw` (somente leitura, via [ssw-api](https://github.com/msantospy/ssw-api), que já guarda o login do SSW).
 
+## Atendimento em equipe (aba Conversas) e Kiza-Learn
+
+- **Conversas**: caixa de entrada para a equipe (3 pessoas), no estilo de um CRM: lista (Não lidos / Todos / Recente / Marcados), conversa, e à direita a **Kiza**: o que o cliente quer, sugestão de resposta ("Usar na resposta"), dados já informados, o que falta pedir e responsável. A equipe responde pelo site (a mensagem sai pela linha do atendimento, assinada com o nome de quem enviou) — a Kiza só sugere, nunca envia.
+- **Equipe**: ao entrar, informe os nomes de quem atende e quem é você neste computador (clique no avatar para trocar). O login continua sendo a senha única do site.
+- **Kiza-Learn**: a Kiza escolhe uma conversa antiga em que a equipe já respondeu, diz o que entendeu e como responderia; a equipe marca *Está certo* ou *Corrigir*. Os exemplos validados entram no prompt da Kiza. Não é gravado nada fora do banco do atendimento.
+- A análise da conversa e o Kiza-Learn enviam o texto da conversa ao provedor de IA configurado (somente gratuitos por padrão), só quando alguém abre a conversa ou pede perguntas.
+
 ## Variáveis de ambiente
 
 Veja [.env.example](.env.example). As do cérebro têm os mesmos nomes da Kiza:

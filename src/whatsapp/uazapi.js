@@ -118,7 +118,8 @@ export function createUazapiDriver({ db, config, log = () => {}, fetchImpl = fet
     },
     async send(chatId, text) {
       const number = chatId.endsWith('@g.us') ? chatId : chatId.split('@')[0];
-      await call('POST', '/send/text', { number, text });
+      const r = await call('POST', '/send/text', { number, text });
+      return String(r?.messageid || r?.messageId || r?.id || r?.key?.id || '') || null;
     },
     /** Recebe o POST da Uazapi. Retorna { status, body } para o servidor responder. */
     handleWebhook(req) {

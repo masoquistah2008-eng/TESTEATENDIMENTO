@@ -171,7 +171,8 @@ export function createBaileysDriver({ db, config, log = () => {}, hooks = {} }) 
     },
     async send(chatId, text) {
       if (!sock || state !== 'connected') throw new Error('WhatsApp não está conectado');
-      await sock.sendMessage(chatId, { text });
+      const r = await sock.sendMessage(chatId, { text });
+      return r?.key?.id || null;
     },
     handleWebhook() { return null; },
   };

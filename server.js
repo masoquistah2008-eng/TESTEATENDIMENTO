@@ -1,4 +1,5 @@
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
 import helmet from 'helmet';
@@ -15,6 +16,7 @@ import * as llm from './src/llm/index.js';
 import { createBrain } from './src/llm/brain.js';
 import { chat } from './src/kiza.js';
 import { learnNow, startAutoLearn } from './src/learn.js';
+import { analyzeChat, generateLearnCards } from './src/assist.js';
 import { startBackups } from './src/backup.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -88,6 +90,94 @@ export function createApp({ config, db, wa, ssw, rastreio = { configured: false 
     const chat = db.getChat(req.params.id);
     if (!chat) return res.status(404).json({ erro: 'Conversa não encontrada' });
     res.json({ conversa: chat, mensagens: db.getMessages(chat.id, 100) });
+  });
+
+  // ---------- Caixa de entrada da equipe (3 pessoas) ----------
+  const equipe = () => { try { const v = JSON.parse(db.getKv('equipe') || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+  api.get('/equipe', (_req, res) => res.json({ nomes: equipe() }));
+  api.put('/equipe', (req, res) => {
+    const nomes = [...new Set((Array.isArray(req.body?.nomes) ? req.body.nomes : []).map((n) => String(n).trim().slice(0, 40)).filter(Boolean))].slice(0, 10);
+    db.setKv('equipe', JSON.stringify(nomes));
+    res.json({ nomes });
+  });
+  const needChat = (req, res, next) => {
+    const chat = db.getChat(req.params.id);
+    if (!chat || chat.is_group) return res.status(404).json({ erro: 'Conversa não encontrada' });
+    req.chat = chat;
+    next();
+  };
+  api.get('/inbox', (req, res) => {
+    const filtro = ['todos', 'nao_lidos', 'recentes', 'marcados'].includes(req.query.filtro) ? req.query.filtro : 'todos';
+    res.json({ itens: db.inbox({ filtro, q: String(req.query.q || '') }), contagem: db.inboxCounts() });
+  });
+  api.get('/inbox/:id', needChat, (req, res) => {
+    res.json({ conversa: req.chat, mensagens: db.getMessages(req.chat.id, 150) });
+  });
+  api.post('/inbox/:id/marcar', needChat, (req, res) => {
+    const b = req.body || {};
+    if (b.lida === true) db.markRead(req.chat.id);
+    if (b.lida === false) db.markUnread(req.chat.id);
+    if (typeof b.favorita === 'boolean') db.setStarred(req.chat.id, b.favorita);
+    if ('responsavel' in b) {
+      const nome = b.responsavel ? String(b.responsavel).trim() : '';
+      if (nome && equipe().length && !equipe().includes(nome)) return res.status(400).json({ erro: 'Responsável fora da equipe' });
+      db.setAssigned(req.chat.id, nome || null);
+    }
+    res.json({ conversa: db.getChat(req.chat.id) });
+  });
+  api.post('/inbox/:id/enviar', needChat, wrap(async (req, res) => {
+    const texto = String(req.body?.texto || '').trim();
+    if (!texto) return res.status(400).json({ erro: 'Escreva a mensagem' });
+    if (texto.length > 4000) return res.status(400).json({ erro: 'Mensagem muito longa (máx. 4000 caracteres)' });
+    const autor = String(req.body?.autor || '').trim().slice(0, 40);
+    const final = req.body?.assinar && autor ? `*${autor}:*\n\n${texto}` : texto;
+    let id;
+    try { id = await wa.send(req.chat.id, final); }
+    catch (e) { return res.status(502).json({ erro: `Não foi possível enviar: ${e.message}` }); }
+    db.saveMessage({ id: id || `web-${crypto.randomUUID()}`, chatId: req.chat.id, fromMe: true, senderName: autor || 'Atendimento', ts: db.now(), kind: 'text', text: final });
+    db.markRead(req.chat.id);
+    res.json({ ok: true });
+  }));
+  const analisando = new Map();
+  api.post('/inbox/:id/kiza', needChat, wrap(async (req, res) => {
+    const id = req.chat.id;
+    try {
+      if (!analisando.has(id)) analisando.set(id, analyzeChat({ db, chatId: id, chain: getChain(), tools, log, force: req.body?.forcar === true }).finally(() => analisando.delete(id)));
+      res.json(await analisando.get(id));
+    } catch (e) {
+      res.status(502).json({ erro: e.message });
+    }
+  }));
+
+  // ---------- Kiza-Learn ----------
+  const cartaView = (c) => ({ ...c, conversa: (() => { const ch = db.getChat(c.chat_id); return ch ? (ch.name || (ch.phone ? `+${ch.phone}` : ch.id)) : ''; })() });
+  let gerando = false;
+  api.get('/kizalearn', (_req, res) => res.json({ cartas: db.listLearnCards('pending', 5).map(cartaView), stats: db.learnStats() }));
+  api.post('/kizalearn/gerar', wrap(async (_req, res) => {
+    if (gerando) return res.status(409).json({ erro: 'Já estou preparando perguntas' });
+    gerando = true;
+    try {
+      const criados = await generateLearnCards({ db, chain: getChain(), tools, n: 3, ignorar: config.rascunhos?.ignorar || [], log });
+      res.json({ criados });
+    } catch (e) {
+      res.status(502).json({ erro: e.message });
+    } finally { gerando = false; }
+  }));
+  api.post('/kizalearn/:id/responder', (req, res) => {
+    const id = Number(req.params.id);
+    const card = db.getLearnCard(id);
+    if (!card) return res.status(404).json({ erro: 'Pergunta não encontrada' });
+    const r = req.body?.resultado;
+    const por = String(req.body?.autor || '').slice(0, 40);
+    let ok;
+    if (r === 'certo') ok = db.decideLearnCard(id, 'certo', { por });
+    else if (r === 'pular') ok = db.decideLearnCard(id, 'pulado', { por });
+    else if (r === 'corrigir') {
+      const correcao = String(req.body?.correcao || '').trim();
+      if (!correcao) return res.status(400).json({ erro: 'Escreva como seria a resposta certa' });
+      ok = db.decideLearnCard(id, 'corrigido', { correcao, por });
+    } else return res.status(400).json({ erro: 'Resultado inválido' });
+    res.json({ ok, stats: db.learnStats() });
   });
 
   api.get('/conhecimento', (_req, res) => {

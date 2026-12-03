@@ -57,7 +57,37 @@ export function openDb(file) {
       created_at INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE IF NOT EXISTS chat_ai (
+      chat_id TEXT PRIMARY KEY,
+      upto TEXT NOT NULL,
+      data TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS learn_cards (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id TEXT NOT NULL,
+      msg_id TEXT NOT NULL,
+      contexto TEXT NOT NULL,
+      entendi TEXT,
+      resposta TEXT,
+      real_reply TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      correcao TEXT,
+      por TEXT,
+      created_at INTEGER NOT NULL,
+      decided_at INTEGER,
+      UNIQUE(chat_id, msg_id)
+    );
   `);
+  // colunas da caixa de entrada da equipe (bancos antigos ganham as colunas sem perder nada)
+  const cols = db.prepare('PRAGMA table_info(chats)').all().map((c) => c.name);
+  if (!cols.includes('assigned_to')) db.exec('ALTER TABLE chats ADD COLUMN assigned_to TEXT');
+  if (!cols.includes('starred')) db.exec('ALTER TABLE chats ADD COLUMN starred INTEGER NOT NULL DEFAULT 0');
+  if (!cols.includes('unread_forced')) db.exec('ALTER TABLE chats ADD COLUMN unread_forced INTEGER NOT NULL DEFAULT 0');
+  if (!cols.includes('read_ts')) {
+    db.exec('ALTER TABLE chats ADD COLUMN read_ts INTEGER NOT NULL DEFAULT 0');
+    db.exec('UPDATE chats SET read_ts = last_ts'); // o que já existia conta como lido
+  }
 
   const now = () => Math.floor(Date.now() / 1000);
   const like = (s) => `%${String(s).replace(/[\\%_]/g, (c) => '\\' + c)}%`;
@@ -104,7 +134,7 @@ export function openDb(file) {
         ORDER BY c.last_ts DESC LIMIT @limit`).all({ groups: includeGroups ? 1 : 0, limit: Math.min(Math.max(limit, 1), 200) });
     },
     getChat(id) {
-      return db.prepare(`SELECT id, name, phone, is_group, last_ts FROM chats WHERE id = ?`).get(id);
+      return db.prepare(`SELECT id, name, phone, is_group, last_ts, assigned_to, starred, read_ts FROM chats WHERE id = ?`).get(id);
     },
     getMessages(chatId, limit = 30) {
       const rows = db.prepare(`
@@ -209,6 +239,92 @@ export function openDb(file) {
     },
     clearChatLog() {
       db.prepare(`DELETE FROM chat_log`).run();
+    },
+
+    // ---------- caixa de entrada da equipe ----------
+    /** filtro: todos | nao_lidos | recentes | marcados. Cada item traz a última mensagem e o nº de não lidas. */
+    inbox({ filtro = 'todos', q = '', limit = 80 } = {}) {
+      const where = ['c.is_group = 0'];
+      const args = {};
+      const term = String(q || '').trim();
+      if (term) {
+        where.push("(c.name LIKE @t ESCAPE '\\' OR c.phone LIKE @t ESCAPE '\\' OR EXISTS (SELECT 1 FROM messages x WHERE x.chat_id = c.id AND x.text LIKE @t ESCAPE '\\'))");
+        args.t = like(term);
+      }
+      const rows = db.prepare(`
+        SELECT c.id, c.name, c.phone, c.last_ts, c.assigned_to, c.starred, c.read_ts, c.unread_forced,
+          (SELECT text FROM messages m WHERE m.chat_id = c.id ORDER BY ts DESC, rowid_ DESC LIMIT 1) AS last_text,
+          (SELECT from_me FROM messages m WHERE m.chat_id = c.id ORDER BY ts DESC, rowid_ DESC LIMIT 1) AS last_from_me,
+          (SELECT COUNT(*) FROM messages m WHERE m.chat_id = c.id AND m.from_me = 0 AND m.ts > c.read_ts) AS unread
+        FROM chats c WHERE ${where.join(' AND ')}
+        ORDER BY c.last_ts DESC LIMIT 300`).all(args);
+      let out = rows.map((r) => ({ ...r, unread: r.unread || (r.unread_forced ? 1 : 0), starred: Boolean(r.starred) }));
+      if (filtro === 'nao_lidos') out = out.filter((r) => r.unread > 0);
+      else if (filtro === 'marcados') out = out.filter((r) => r.starred);
+      else if (filtro === 'recentes') { const since = now() - 86400; out = out.filter((r) => r.last_ts >= since); }
+      return out.slice(0, Math.min(Math.max(limit, 1), 200));
+    },
+    inboxCounts() {
+      return {
+        nao_lidos: db.prepare(`SELECT COUNT(*) AS n FROM chats c WHERE c.is_group = 0 AND (c.unread_forced = 1 OR EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id AND m.from_me = 0 AND m.ts > c.read_ts))`).get().n,
+      };
+    },
+    markRead(id) {
+      db.prepare('UPDATE chats SET read_ts = MAX(read_ts, last_ts), unread_forced = 0 WHERE id = ?').run(id);
+    },
+    markUnread(id) {
+      db.prepare('UPDATE chats SET unread_forced = 1 WHERE id = ?').run(id);
+    },
+    setAssigned(id, nome) {
+      db.prepare('UPDATE chats SET assigned_to = ? WHERE id = ?').run(nome ? String(nome).slice(0, 40) : null, id);
+    },
+    setStarred(id, on) {
+      db.prepare('UPDATE chats SET starred = ? WHERE id = ?').run(on ? 1 : 0, id);
+    },
+    getChatAi(chatId) {
+      const r = db.prepare('SELECT upto, data, created_at FROM chat_ai WHERE chat_id = ?').get(chatId);
+      if (!r) return null;
+      try { return { upto: r.upto, created_at: r.created_at, data: JSON.parse(r.data) }; } catch { return null; }
+    },
+    saveChatAi(chatId, upto, data) {
+      db.prepare(`INSERT INTO chat_ai (chat_id, upto, data, created_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(chat_id) DO UPDATE SET upto = excluded.upto, data = excluded.data, created_at = excluded.created_at`)
+        .run(chatId, String(upto), JSON.stringify(data), now());
+    },
+
+    // ---------- Kiza-Learn: a Kiza pergunta, a equipe confirma ou corrige ----------
+    /** Mensagens de clientes que a equipe já respondeu (resposta real conhecida) e que ainda não viraram pergunta. */
+    learnCandidates(limit = 20) {
+      return db.prepare(`
+        SELECT m.chat_id, m.id AS msg_id, m.ts, c.name, c.phone FROM messages m JOIN chats c ON c.id = m.chat_id
+        WHERE c.is_group = 0 AND m.from_me = 0 AND m.kind = 'text' AND length(m.text) >= 8
+          AND EXISTS (SELECT 1 FROM messages r WHERE r.chat_id = m.chat_id AND r.from_me = 1 AND r.ts > m.ts)
+          AND NOT EXISTS (SELECT 1 FROM learn_cards l WHERE l.chat_id = m.chat_id AND l.msg_id = m.id)
+        ORDER BY RANDOM() LIMIT ?`).all(Math.min(Math.max(limit, 1), 100));
+    },
+    addLearnCard({ chatId, msgId, contexto, entendi, resposta, realReply }) {
+      const r = db.prepare('INSERT OR IGNORE INTO learn_cards (chat_id, msg_id, contexto, entendi, resposta, real_reply, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(chatId, String(msgId), String(contexto).slice(0, 3000), entendi ? String(entendi).slice(0, 500) : null, resposta ? String(resposta).slice(0, 1500) : null, realReply ? String(realReply).slice(0, 1500) : null, now());
+      return r.changes > 0 ? Number(r.lastInsertRowid) : null;
+    },
+    listLearnCards(status = 'pending', limit = 10) {
+      return db.prepare('SELECT * FROM learn_cards WHERE status = ? ORDER BY id ASC LIMIT ?').all(status, limit);
+    },
+    getLearnCard(id) {
+      return db.prepare('SELECT * FROM learn_cards WHERE id = ?').get(id);
+    },
+    decideLearnCard(id, status, { correcao = null, por = null } = {}) {
+      return db.prepare("UPDATE learn_cards SET status = ?, correcao = ?, por = ?, decided_at = ? WHERE id = ? AND status = 'pending'")
+        .run(status, correcao ? String(correcao).slice(0, 1500) : null, por ? String(por).slice(0, 40) : null, now(), id).changes > 0;
+    },
+    learnStats() {
+      const o = { pending: 0, certo: 0, corrigido: 0, pulado: 0 };
+      for (const r of db.prepare('SELECT status, COUNT(*) AS n FROM learn_cards GROUP BY status').all()) o[r.status] = r.n;
+      return o;
+    },
+    /** Exemplos validados pela equipe (entram no prompt da Kiza). */
+    learnExamples(limit = 5) {
+      return db.prepare("SELECT contexto, resposta, correcao, status FROM learn_cards WHERE status IN ('certo', 'corrigido') ORDER BY decided_at DESC, id DESC LIMIT ?").all(limit);
     },
 
     getKv(key) {

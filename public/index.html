@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <title>Converse com Kiza</title>
+  <title>Kiza · Atendimento</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <!-- Login -->
   <main id="login" class="center hidden">
     <form id="login-form" class="card narrow">
-      <h1>Converse com Kiza</h1>
+      <h1>Kiza · Atendimento</h1>
       <p class="muted">Acesso restrito.</p>
       <label for="senha">Senha</label>
       <input id="senha" type="password" autocomplete="current-password" required autofocus>
@@ -21,105 +21,192 @@
   </main>
 
   <!-- App -->
-  <div id="app" class="hidden">
-    <header>
-      <strong>Kiza</strong>
+  <div id="app" class="shell hidden">
+    <aside class="side">
+      <div class="brand"><span class="logo">K</span><span class="brand-t"><b>Kiza</b><small>atendimento</small></span></div>
+      <div class="ws"><span class="ws-av">C</span><span class="ws-t"><b>Campinense</b><small>Guarulhos, São Paulo</small></span></div>
       <nav id="tabs">
-        <button data-tab="conversar" class="active">Conversar</button>
-        <button data-tab="whatsapp">WhatsApp <span id="wa-dot" class="dot off"></span></button>
-        <button data-tab="aprendizado">Aprendizado</button>
-        <button data-tab="cerebro">Cérebro</button>
-        <button data-tab="aprovacoes">Aprovações <span id="badge" class="badge hidden">0</span></button>
+        <button data-tab="conversas" data-title="Conversas" class="active"><i>💬</i><span>Conversas</span><span id="badge-inbox" class="badge hidden">0</span></button>
+        <button data-tab="kizalearn" data-title="Kiza-Learn"><i>🎓</i><span>Kiza-Learn</span></button>
+        <button data-tab="aprovacoes" data-title="Aprovações"><i>✅</i><span>Aprovações</span><span id="badge" class="badge hidden">0</span></button>
+        <button data-tab="conversar" data-title="Converse com a Kiza"><i>✨</i><span>Converse com a Kiza</span></button>
+        <button data-tab="aprendizado" data-title="Aprendizado"><i>📚</i><span>Aprendizado</span></button>
+        <button data-tab="whatsapp" data-title="WhatsApp"><i>📱</i><span>WhatsApp</span><span id="wa-dot" class="dot off"></span></button>
+        <button data-tab="cerebro" data-title="Cérebro"><i>🧠</i><span>Cérebro</span></button>
       </nav>
-      <button id="sair" class="ghost">Sair</button>
-    </header>
+      <div class="side-foot"><button id="sair" class="ghost">Sair</button></div>
+    </aside>
 
-    <section id="tab-conversar" class="tab">
-      <div id="msgs" class="msgs"></div>
-      <form id="chat-form" class="composer">
-        <textarea id="chat-input" rows="1" placeholder="Fale com a Kiza… (ex.: &quot;quem está esperando resposta?&quot;)" required></textarea>
-        <button class="primary" type="submit" id="chat-send">Enviar</button>
-      </form>
-      <p class="muted small"><button id="limpar" class="link">limpar histórico da conversa</button></p>
-    </section>
-
-    <section id="tab-whatsapp" class="tab hidden">
-      <div class="card">
-        <h2>Celular do atendimento</h2>
-        <p id="wa-estado" class="muted"></p>
-        <div id="wa-qr" class="qr hidden"><img alt="QR Code do WhatsApp" width="320" height="320"></div>
-        <ol id="wa-passos" class="muted small hidden">
-          <li>No celular do atendimento, abra o WhatsApp.</li>
-          <li>Toque em <b>Aparelhos conectados</b> › <b>Conectar um aparelho</b>.</li>
-          <li>Aponte a câmera para este QR Code.</li>
-        </ol>
-        <p id="wa-erro" class="erro"></p>
-        <div class="row">
-          <button id="wa-conectar" class="primary">Gerar QR / Conectar</button>
-          <button id="wa-desconectar" class="ghost danger hidden">Desconectar</button>
+    <div class="main">
+      <header class="top">
+        <h1 id="top-title">Conversas</h1>
+        <div class="top-tabs"><span class="top-tab on" id="top-sub">Conversas</span></div>
+        <div class="top-right">
+          <span id="top-wa" class="pill off" title="WhatsApp">WhatsApp</span>
+          <button id="top-kz" class="ghost small hidden" title="Abrir a Kiza">✨ Kiza</button>
+          <button id="me-btn" class="avatar" title="Quem sou eu / equipe">?</button>
         </div>
-        <p class="muted small">A Kiza só <b>lê</b> as conversas para aprender. Ela não envia nada sem você aprovar.</p>
-      </div>
-      <div class="card"><h3>Em números</h3><div id="wa-stats" class="grid"></div></div>
-    </section>
+      </header>
 
-    <section id="tab-aprendizado" class="tab hidden">
-      <div class="card">
-        <div class="row between">
-          <h2>O que a Kiza aprendeu</h2>
-          <button id="aprender" class="primary">Aprender agora</button>
+      <!-- Conversas (caixa de entrada da equipe) -->
+      <section id="tab-conversas" class="tab full inbox">
+        <div class="col lista">
+          <div class="lista-head"><b>Caixa de entrada da equipe</b></div>
+          <input id="ib-busca" class="busca" type="search" placeholder="Pesquisar conversas" autocomplete="off">
+          <div id="ib-tabs" class="ib-tabs">
+            <button data-f="nao_lidos" class="on"><span class="ico">✉️<em id="ib-n" class="mini hidden">0</em></span>Não lidos</button>
+            <button data-f="todos"><span class="ico">🗂️</span>Todos</button>
+            <button data-f="recentes"><span class="ico">🕘</span>Recente</button>
+            <button data-f="marcados"><span class="ico">⭐</span>Marcados</button>
+          </div>
+          <label class="selall"><input type="checkbox" id="ib-selall"> Selecionar tudo <button id="ib-lidas" class="link hidden" type="button">marcar como lidas</button></label>
+          <div id="ib-itens" class="ib-itens"></div>
         </div>
-        <p id="ap-info" class="muted small"></p>
-        <p id="ap-erro" class="erro"></p>
-        <div id="manual" class="md"></div>
-      </div>
-      <div class="card">
-        <h3>Ensine a Kiza</h3>
-        <form id="nota-form">
-          <input id="nota-titulo" placeholder="Título (ex.: Prazo coleta GRU)" required maxlength="120">
-          <textarea id="nota-conteudo" rows="2" placeholder="A regra, em poucas frases" required maxlength="4000"></textarea>
-          <button class="primary" type="submit">Salvar</button>
+
+        <div class="col conv">
+          <div id="ib-vazio" class="empty"><div>💬</div><p>Escolha uma conversa na lista.</p></div>
+          <div id="ib-chat" class="chat-wrap hidden">
+            <div class="chat-head">
+              <button id="ib-voltar" class="ghost voltar" type="button">←</button>
+              <span id="ch-av" class="av">?</span>
+              <div class="chat-t"><b id="ch-nome"></b><small id="ch-fone" class="muted"></small></div>
+              <div class="chat-acoes">
+                <button id="ch-star" class="ghost icon" title="Marcar conversa">☆</button>
+                <button id="ch-unread" class="ghost icon" title="Marcar como não lida">✉️</button>
+              </div>
+            </div>
+            <div id="ib-msgs" class="ib-msgs"></div>
+            <form id="ib-form" class="ib-comp">
+              <textarea id="ib-txt" rows="2" placeholder="Digite uma mensagem" maxlength="4000"></textarea>
+              <div class="ib-comp-row">
+                <label class="small muted"><input type="checkbox" id="ib-assinar" checked> assinar com meu nome</label>
+                <span id="ib-erro" class="erro"></span>
+                <button class="primary" type="submit" id="ib-enviar">Enviar</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <aside id="kz-panel" class="col kz">
+          <div class="kz-head"><b>✨ Kiza</b><button id="kz-atualizar" class="ghost small" type="button" title="Reler a conversa">Atualizar</button><button id="kz-fechar" class="ghost small fechar" type="button">✕</button></div>
+          <div id="kz-corpo" class="kz-corpo"><p class="muted small">Abra uma conversa e eu leio junto com você.</p></div>
+        </aside>
+      </section>
+
+      <!-- Kiza-Learn -->
+      <section id="tab-kizalearn" class="tab hidden">
+        <div class="card">
+          <div class="row between">
+            <h2>Kiza-Learn</h2>
+            <button id="kl-gerar" class="ghost" type="button">Buscar perguntas</button>
+          </div>
+          <p class="muted small">A Kiza pega uma conversa antiga, diz o que entendeu e como responderia. Você confirma ou corrige. O que for validado vira exemplo para as próximas respostas.</p>
+          <div id="kl-stats" class="grid"></div>
+          <p id="kl-erro" class="erro"></p>
+        </div>
+        <div id="kl-card"></div>
+      </section>
+
+      <section id="tab-conversar" class="tab hidden">
+        <div id="msgs" class="msgs"></div>
+        <form id="chat-form" class="composer">
+          <textarea id="chat-input" rows="1" placeholder="Fale com a Kiza… (ex.: &quot;quem está esperando resposta?&quot;)" required></textarea>
+          <button class="primary" type="submit" id="chat-send">Enviar</button>
         </form>
-        <ul id="notas" class="list"></ul>
-      </div>
-      <div class="card">
-        <h3>Conversas guardadas</h3>
-        <ul id="conversas" class="list"></ul>
-        <div id="conversa-det" class="md hidden"></div>
-      </div>
-    </section>
+        <p class="muted small"><button id="limpar" class="link">limpar histórico da conversa</button></p>
+      </section>
 
-    <section id="tab-cerebro" class="tab hidden">
-      <div class="card">
-        <h2>Cérebro (IA)</h2>
-        <p id="ce-estado" class="muted"></p>
-        <p class="muted small">Só provedores <b>gratuitos</b> (Groq, Google, OpenRouter, NVIDIA). Se um falhar, a Kiza tenta o próximo sozinha.</p>
-        <div class="row">
-          <button id="ce-procurar" class="ghost">Procurar modelo gratuito</button>
-          <button id="ce-testar" class="primary">Testar agora</button>
+      <section id="tab-whatsapp" class="tab hidden">
+        <div class="card">
+          <h2>Celular do atendimento</h2>
+          <p id="wa-estado" class="muted"></p>
+          <div id="wa-qr" class="qr hidden"><img alt="QR Code do WhatsApp" width="320" height="320"></div>
+          <ol id="wa-passos" class="muted small hidden">
+            <li>No celular do atendimento, abra o WhatsApp.</li>
+            <li>Toque em <b>Aparelhos conectados</b> › <b>Conectar um aparelho</b>.</li>
+            <li>Aponte a câmera para este QR Code.</li>
+          </ol>
+          <p id="wa-erro" class="erro"></p>
+          <div class="row">
+            <button id="wa-conectar" class="primary">Gerar QR / Conectar</button>
+            <button id="wa-desconectar" class="ghost danger hidden">Desconectar</button>
+          </div>
+          <p class="muted small">A Kiza só <b>lê</b> as conversas e sugere respostas. Quem envia é você, pela aba Conversas.</p>
         </div>
-        <p id="ce-erro" class="erro"></p>
-        <div id="ce-teste"></div>
-      </div>
-      <div class="card">
-        <h3>Escolher manualmente</h3>
-        <div class="row">
-          <select id="ce-prov"></select>
-          <select id="ce-mod"><option value="">(carregando…)</option></select>
-          <button id="ce-usar" class="primary">Usar este</button>
-          <button id="ce-auto" class="ghost">Voltar ao automático</button>
-        </div>
-      </div>
-    </section>
+        <div class="card"><h3>Em números</h3><div id="wa-stats" class="grid"></div></div>
+      </section>
 
-    <section id="tab-aprovacoes" class="tab hidden">
-      <div class="card">
-        <h2>Mensagens aguardando aprovação</h2>
-        <p class="muted small">A Kiza prepara o rascunho; nada é enviado até você clicar em aprovar.</p>
-        <div id="pendentes"></div>
-      </div>
-    </section>
+      <section id="tab-aprendizado" class="tab hidden">
+        <div class="card">
+          <div class="row between">
+            <h2>O que a Kiza aprendeu</h2>
+            <button id="aprender" class="primary">Aprender agora</button>
+          </div>
+          <p id="ap-info" class="muted small"></p>
+          <p id="ap-erro" class="erro"></p>
+          <div id="manual" class="md"></div>
+        </div>
+        <div class="card">
+          <h3>Ensine a Kiza</h3>
+          <form id="nota-form">
+            <input id="nota-titulo" placeholder="Título (ex.: Prazo coleta GRU)" required maxlength="120">
+            <textarea id="nota-conteudo" rows="2" placeholder="A regra, em poucas frases" required maxlength="4000"></textarea>
+            <button class="primary" type="submit">Salvar</button>
+          </form>
+          <ul id="notas" class="list"></ul>
+        </div>
+        <div class="card">
+          <h3>Conversas guardadas</h3>
+          <ul id="conversas" class="list"></ul>
+          <div id="conversa-det" class="md hidden"></div>
+        </div>
+      </section>
+
+      <section id="tab-cerebro" class="tab hidden">
+        <div class="card">
+          <h2>Cérebro (IA)</h2>
+          <p id="ce-estado" class="muted"></p>
+          <p class="muted small">Só provedores <b>gratuitos</b> (Groq, Google, OpenRouter, NVIDIA). Se um falhar, a Kiza tenta o próximo sozinha.</p>
+          <div class="row">
+            <button id="ce-procurar" class="ghost">Procurar modelo gratuito</button>
+            <button id="ce-testar" class="primary">Testar agora</button>
+          </div>
+          <p id="ce-erro" class="erro"></p>
+          <div id="ce-teste"></div>
+        </div>
+        <div class="card">
+          <h3>Escolher manualmente</h3>
+          <div class="row">
+            <select id="ce-prov"></select>
+            <select id="ce-mod"><option value="">(carregando…)</option></select>
+            <button id="ce-usar" class="primary">Usar este</button>
+            <button id="ce-auto" class="ghost">Voltar ao automático</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-aprovacoes" class="tab hidden">
+        <div class="card">
+          <h2>Mensagens aguardando aprovação</h2>
+          <p class="muted small">Rascunhos que a Kiza preparou; nada é enviado até você clicar em aprovar.</p>
+          <div id="pendentes"></div>
+        </div>
+      </section>
+    </div>
   </div>
+
+  <!-- Equipe / quem sou eu -->
+  <dialog id="dlg-equipe">
+    <form id="eq-form" method="dialog" class="dlg">
+      <h3>Equipe do atendimento</h3>
+      <label for="eq-nomes">Quem atende? (nomes separados por vírgula)</label>
+      <input id="eq-nomes" placeholder="Ex.: Luiz, Ana, Marcos" maxlength="200">
+      <label for="eq-eu">Quem é você neste computador?</label>
+      <select id="eq-eu"></select>
+      <p id="eq-erro" class="erro"></p>
+      <div class="row"><button class="primary" type="submit">Salvar</button><button class="ghost" type="button" id="eq-cancelar">Cancelar</button></div>
+    </form>
+  </dialog>
   <script src="/app.js" type="module"></script>
 </body>
 </html>
