@@ -22,6 +22,9 @@ export const config = {
     webhookSecret: env.UAZAPI_WEBHOOK_SECRET || '',
   },
 
+  // Números (com DDD) para os quais a Kiza responde SOZINHA no WhatsApp. Vazio = não responde a ninguém. Ex.: "11 94259-9240"
+  responderSomente: env.WA_RESPONDER_SOMENTE || '',
+
   // ssw-api (https://github.com/msantospy/ssw-api): consulta de NF/CTRC. O login SSW fica no servidor da ssw-api (SSW_DEFAULT_*).
   ssw: { url: (env.SSW_API_URL || '').replace(/\/+$/, ''), key: env.SSW_API_KEY || '' },
 

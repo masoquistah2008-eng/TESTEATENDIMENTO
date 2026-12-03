@@ -6,6 +6,8 @@ import { buildChain, describeChain } from '../src/llm/providers.js';
 import { pickModel, listModels } from '../src/llm/models.js';
 import { createBrain } from '../src/llm/brain.js';
 import { createRastreio } from '../src/rastreio.js';
+import { createOwnerChannel, parseNumbers, sameNumber } from '../src/owner.js';
+import { createUazapiDriver } from '../src/whatsapp/uazapi.js';
 import { createTools } from '../src/tools.js';
 import { buildTranscript } from '../src/learn.js';
 import { describeMessage } from '../src/whatsapp/baileys.js';
@@ -257,5 +259,51 @@ test('rastreio (n8n): chama o webhook com UM identificador e a ferramenta só ex
   const db = openDb(':memory:');
   assert.ok(!createTools({ db, ssw: { configured: false }, rastreio: { configured: false } }).defs.some((d) => d.name === 'consultar_rastreio'));
   assert.ok(createTools({ db, ssw: { configured: false }, rastreio: r }).defs.some((d) => d.name === 'consultar_rastreio'));
+  db.raw.close();
+});
+
+test('canal da dona: números, 9º dígito e lista vazia', () => {
+  assert.deepEqual(parseNumbers('11 94259-9240, +55 21 99999-0000; lixo'), ['5511942599240', '5521999990000']);
+  assert.ok(sameNumber('5511942599240', '551142599240'));
+  assert.ok(sameNumber('5511942599240', '+55 (11) 94259-9240'));
+  assert.ok(!sameNumber('5511942599240', '5511942599241'));
+  assert.ok(!sameNumber('5511942599240', '5521942599240'));
+});
+
+test('canal da dona: só responde ao número da lista (clientes, grupos, próprias mensagens, repetidas e antigas ficam sem resposta)', async () => {
+  const db = openDb(':memory:');
+  const enviados = [];
+  const wa = { send: async (chatId, text) => { enviados.push([chatId, text]); } };
+  const ch = createOwnerChannel({
+    db, numbers: ['5511942599240'], getChain: () => [{ provider: 'groq', model: 'm', apiKey: 'k' }], tools: { defs: [], execute: async () => '' },
+    getWa: () => wa, chatFn: async ({ userText }) => '**Ok**: ' + userText,
+  });
+  const base = { kind: 'text', isGroup: false, fromMe: false, ts: db.now() };
+  assert.equal(ch.handle({ ...base, id: '1', chatId: '5511942599240@s.whatsapp.net', phone: '5511942599240', text: 'oi' }), true);
+  assert.equal(ch.handle({ ...base, id: '1', chatId: '5511942599240@s.whatsapp.net', phone: '5511942599240', text: 'oi' }), false); // repetida
+  assert.equal(ch.handle({ ...base, id: '2', chatId: '5511988887777@s.whatsapp.net', phone: '5511988887777', text: 'cliente' }), false); // outro número
+  assert.equal(ch.handle({ ...base, id: '3', chatId: '5511942599240@s.whatsapp.net', phone: '5511942599240', fromMe: true, text: 'resposta' }), false); // própria conta
+  assert.equal(ch.handle({ ...base, id: '4', chatId: '120363@g.us', isGroup: true, phone: null, text: 'grupo' }), false);
+  assert.equal(ch.handle({ ...base, id: '5', ts: db.now() - 3600, chatId: '5511942599240@s.whatsapp.net', phone: '5511942599240', text: 'velha' }), false);
+  assert.equal(ch.handle({ ...base, id: '6', chatId: '551142599240@s.whatsapp.net', phone: '551142599240', kind: 'audio', text: '[áudio]' }), true); // 9º dígito + mídia
+  await ch.idle();
+  assert.deepEqual(enviados, [['5511942599240@s.whatsapp.net', '*Ok*: oi'], ['551142599240@s.whatsapp.net', 'Por enquanto só entendo mensagens de texto.']]);
+  // lista vazia = ninguém
+  const vazio = createOwnerChannel({ db, numbers: [], getChain: () => [], tools: {}, getWa: () => wa });
+  assert.equal(vazio.handle({ ...base, id: '9', chatId: '5511942599240@s.whatsapp.net', phone: '5511942599240', text: 'oi' }), false);
+  db.raw.close();
+});
+
+test('uazapi: mensagem da dona vai para o canal e não é guardada; cliente é guardado e não recebe resposta', async () => {
+  const db = openDb(':memory:');
+  const tratadas = [];
+  const hooks = { owner: { isOwner: (m) => m.phone === '5511942599240', handle: (m) => tratadas.push(m.text) } };
+  const drv = createUazapiDriver({ db, config: { uazapi: { url: 'https://x.exemplo', token: 't', webhookSecret: 'seg' } }, hooks });
+  const post = (chatid, text, id) => drv.handleWebhook({ query: { secret: 'seg' }, headers: {}, body: { EventType: 'messages', message: { chatid, text, messageid: id, fromMe: false, isGroup: false, messageTimestamp: Date.now() } } });
+  assert.equal(post('5511942599240@s.whatsapp.net', 'quero a coleta GRU 054200', 'a1').status, 200);
+  assert.equal(post('5511911112222@s.whatsapp.net', 'bom dia, coleta?', 'b1').status, 200);
+  assert.deepEqual(tratadas, ['quero a coleta GRU 054200']);
+  assert.equal(db.stats().mensagens, 1); // só a do cliente
+  await assert.rejects(() => drv.disconnect(), /painel da Uazapi/);
   db.raw.close();
 });

@@ -30,7 +30,7 @@ export function describeMessage(m) {
   }
 }
 
-export function createBaileysDriver({ db, config, log = () => {} }) {
+export function createBaileysDriver({ db, config, log = () => {}, hooks = {} }) {
   const authDir = path.join(config.dataDir, 'wa-auth');
   let sock = null;
   let state = 'disconnected'; // disconnected | connecting | qr | connected
@@ -58,7 +58,7 @@ export function createBaileysDriver({ db, config, log = () => {} }) {
     const isGroup = chatId.endsWith('@g.us');
     const alt = key.remoteJidAlt || '';
     const phoneJid = chatId.endsWith('@s.whatsapp.net') ? chatId : alt.endsWith('@s.whatsapp.net') ? alt : '';
-    db.saveMessage({
+    const rec = {
       id: key.id, chatId, fromMe: Boolean(key.fromMe),
       senderName: key.fromMe ? 'Atendimento' : msg.pushName || null,
       ts: toNum(msg.messageTimestamp) || db.now(),
@@ -66,7 +66,9 @@ export function createBaileysDriver({ db, config, log = () => {} }) {
       chatName: !isGroup && !key.fromMe ? msg.pushName || null : null,
       phone: phoneJid ? phoneJid.split('@')[0] : null,
       isGroup,
-    });
+    };
+    if (hooks.owner?.isOwner(rec)) { if (live) hooks.owner.handle(rec); return; } // conversa com a Kiza: não é atendimento
+    db.saveMessage(rec);
     if (live) log(`mensagem recebida (${isGroup ? 'grupo' : 'conversa'})`);
   }
 

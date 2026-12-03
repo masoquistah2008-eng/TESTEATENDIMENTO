@@ -32,6 +32,7 @@ Veja [.env.example](.env.example). As do cérebro têm os mesmos nomes da Kiza:
 | `N8N_RASTREIO_URL` / `N8N_RASTREIO_TOKEN` / `N8N_RASTREIO_HEADER` | Webhook do n8n que consulta o banco (opcional). Liga a ferramenta `consultar_rastreio`. Recebe `POST {"coleta":"GRU 054200"}`, `{"nota_fiscal":"123"}` ou `{"ctrc":"GRU103058-2"}`; o token vai no cabeçalho (padrão `x-api-key`) |
 | `DATA_DIR` | Pasta de dados. Na Railway: `/data` com um Volume |
 | `BACKUP_RETENCAO` | Quantos backups diários do banco manter (padrão 7) |
+| `WA_RESPONDER_SOMENTE` | Número(s) (com DDD, separados por vírgula) para os quais a Kiza responde **sozinha** no WhatsApp, como assistente. Ex.: `11 94259-9240`. Vazio = não responde a ninguém. Clientes e grupos são só lidos (para aprender); qualquer envio a eles passa por aprovação. As mensagens desse número não entram no aprendizado |
 | `WA_DRIVER` | `baileys` (padrão) ou `uazapi` |
 
 Não usadas aqui (são de outras partes da Kiza): `CEREBRO_PERFIL`, `DATABASE_PATH` (este app tem banco próprio, para não misturar com o da Kiza), Discord, Mercado Pago, `MC_BRIDGE_TOKEN`, `DESENHO_API_KEY`, `PUBLIC_BASE_URL`, `DIVULGACAO_APROVADORES`.
@@ -49,7 +50,7 @@ Mantenha **uma réplica só** (a sessão do WhatsApp não pode rodar em duas ins
 ## WhatsApp: dois modos
 
 - **`baileys` (padrão)**: o QR aparece no site e a conexão fica neste servidor. Biblioteca **não oficial** de WhatsApp Web: existe risco de o WhatsApp restringir o número. A Kiza não marca mensagens como lidas e não aparece "online".
-- **`uazapi`**: usa a instância Uazapi que a empresa já tem (`UAZAPI_URL`, `UAZAPI_TOKEN`). O QR/status/desconectar seguem o formato já validado no dashboard. **Mensagens novas chegam por webhook**: na Uazapi, aponte o webhook de mensagens para `https://SEU-DOMINIO/api/webhooks/uazapi?secret=UAZAPI_WEBHOOK_SECRET`. O parser do webhook e o envio (`/send/text`) seguem o padrão da Uazapi v2 mas **ainda não foram testados com uma instância real**: mande 1 mensagem de teste e confira na aba *Aprendizado › Conversas guardadas*.
+- **`uazapi`**: usa a instância Uazapi da empresa (`UAZAPI_URL`, `UAZAPI_TOKEN`). Formato do webhook (`message.chatid`, `text`, `fromMe`, `isGroup`) e do envio (`POST /send/text` com `{number, text}`, cabeçalho `token`) conferidos nos workflows do n8n da empresa. **Mensagens novas chegam por webhook**: na Uazapi, aponte o webhook (evento `messages`, excluindo `wasSentByApi`) para `https://SEU-DOMINIO/api/webhooks/uazapi?secret=UAZAPI_WEBHOOK_SECRET`. Neste modo o botão *Desconectar* é bloqueado (a linha é a do atendimento) e *Conectar* não mexe numa instância já conectada.
 
 ## Segurança e privacidade
 

@@ -64,7 +64,7 @@ export function parseWebhook(body, nowFn = () => Math.floor(Date.now() / 1000)) 
   };
 }
 
-export function createUazapiDriver({ db, config, log = () => {}, fetchImpl = fetch }) {
+export function createUazapiDriver({ db, config, log = () => {}, fetchImpl = fetch, hooks = {} }) {
   const { url, token, webhookSecret } = config.uazapi;
   const base = url.replace(/\/+$/, '');
   let lastWebhookAt = null;
@@ -107,12 +107,14 @@ export function createUazapiDriver({ db, config, log = () => {}, fetchImpl = fet
     },
     async connect() {
       cache = { at: 0, value: null };
+      // a instância é a linha real do atendimento: se já está conectada, não mexe em nada
+      const atual = parseStatus(await call('GET', '/instance/status'));
+      if (atual.state === 'connected') return { driver: 'uazapi', error: null, ...atual };
       const s = parseStatus(await call('POST', '/instance/connect', {}));
       return { driver: 'uazapi', error: null, ...s };
     },
     async disconnect() {
-      cache = { at: 0, value: null };
-      await call('POST', '/instance/disconnect', {});
+      throw new Error('Para desconectar a linha do atendimento use o painel da Uazapi (aqui está bloqueado de propósito).');
     },
     async send(chatId, text) {
       const number = chatId.endsWith('@g.us') ? chatId : chatId.split('@')[0];
@@ -126,6 +128,7 @@ export function createUazapiDriver({ db, config, log = () => {}, fetchImpl = fet
       lastWebhookAt = db.now();
       const msg = parseWebhook(req.body, db.now);
       if (!msg) { ignored++; return { status: 200, body: { ok: true, ignorado: true } }; }
+      if (hooks.owner?.isOwner(msg)) { hooks.owner.handle(msg); return { status: 200, body: { ok: true } }; } // conversa com a Kiza: não é atendimento
       const novo = db.saveMessage(msg);
       if (novo) log(`mensagem recebida via Uazapi (${msg.isGroup ? 'grupo' : 'conversa'})`);
       return { status: 200, body: { ok: true } };

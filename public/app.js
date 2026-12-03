@@ -84,6 +84,7 @@ async function refreshStatus() {
     ['Mensagens', st.mensagens], ['Conversas', st.conversas], ['Grupos', st.grupos],
     ['Última mensagem', when(st.ultimaMensagem)], ['Último aprendizado', when(st.ultimoAprendizado)],
     ['IA', s.ia.configurado ? s.ia.principal : 'não configurada'],
+    ['Responde sozinha só a', (s.responderSomente || []).join(', ') || 'ninguém'],
   ].map(([k, v]) => `<div class="stat">${esc(k)}<b>${esc(v)}</b></div>`).join('');
   if (s.ia.aviso) $('#wa-erro').textContent = (wa.error ? wa.error + ' · ' : '') + s.ia.aviso;
 }

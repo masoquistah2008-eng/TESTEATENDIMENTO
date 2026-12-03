@@ -6,13 +6,14 @@ function nowBr() {
   return new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'full', timeStyle: 'short' });
 }
 
-export function buildSystem(db) {
+export function buildSystem(db, canal = 'site') {
   const k = db.latestKnowledge();
   const notes = db.listNotes();
   const st = db.stats();
   const parts = [
     `Você é a Kiza, assistente pessoal da responsável pelo atendimento da Campinense (transportadora). Agora: ${nowBr()}.`,
     'Fale em português do Brasil, de forma curta e objetiva, sem enrolação.',
+    ...(canal === 'whatsapp' ? ['Você está respondendo pelo WhatsApp, só para a dona: mensagens curtas, sem tabelas nem títulos; use *negrito* só quando ajudar.'] : []),
     `Você tem acesso, por ferramentas, às conversas do WhatsApp do atendimento (${st.mensagens} mensagens guardadas, ${st.conversas} conversas).`,
     'Regras:',
     '- Para saber o que aconteceu, use as ferramentas (listar_conversas, ver_conversa, buscar_mensagens). Para coleta, NF ou CTRC use consultar_rastreio quando existir (ela lê o banco). Nunca invente dados de carga, prazo ou status. Aja direto: chame a ferramenta em vez de perguntar se pode.',
@@ -35,7 +36,7 @@ export function buildSystem(db) {
 }
 
 /** Uma rodada de conversa com a Kiza. Guarda o histórico (só o texto) para as próximas rodadas. */
-export async function chat({ db, chain, tools, userText, log }) {
+export async function chat({ db, chain, tools, userText, log, canal = 'site' }) {
   const text = String(userText || '').trim();
   if (!text) throw new Error('Mensagem vazia');
   if (text.length > 8000) throw new Error('Mensagem muito longa (máx. 8000 caracteres)');
@@ -45,7 +46,7 @@ export async function chat({ db, chain, tools, userText, log }) {
   history.push({ role: 'user', content: text });
 
   const answer = await llm.run({
-    chain, system: buildSystem(db), history, tools: tools.defs, executeTool: tools.execute, log,
+    chain, system: buildSystem(db, canal), history, tools: tools.defs, executeTool: tools.execute, log,
   });
   const final = answer || '(sem resposta)';
   db.addChatLog('user', text);
