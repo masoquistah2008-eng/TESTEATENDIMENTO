@@ -84,3 +84,6 @@ npm test               # 12 testes (banco, login, ferramentas, rascunhos, céreb
 - Mídia (imagem, PDF, áudio) é guardada só como marcador (`[imagem]`, `[documento: nf.pdf]`), sem baixar nem ler o conteúdo.
 - O histórico anterior à conexão depende do que o WhatsApp entrega na primeira sincronização; o aprendizado cresce com as mensagens novas.
 - O formato de `CEREBRO_FALLBACKS` aqui é `provedor:modelo`; se a Kiza usa outro formato, ajuste o valor.
+
+### Arquivos das conversas
+Imagem, figurinha, áudio, vídeo e documento aparecem no próprio chat. O arquivo só é baixado da Uazapi quando alguém **abre** a conversa (ela guarda ~2 dias) e fica em `DATA_DIR/media` (use o Volume): apagado se não for aberto por 90 dias ou se passar de 2 GB. Só tipos seguros abrem na página; qualquer outro vira download. Nada disso vai para provedor de IA.

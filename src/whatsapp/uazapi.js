@@ -96,7 +96,7 @@ export function createUazapiDriver({ db, config, log = () => {}, fetchImpl = fet
   const photoOf = (c) => str(c?.imagePreview) || str(c?.image);
   let cache = { at: 0, value: null };
 
-  async function call(method, p, body) {
+  async function call(method, p, body, timeoutMs = 15_000) {
     if (!base || !token) throw new Error('UAZAPI_URL e UAZAPI_TOKEN não configurados');
     let res;
     try {
@@ -105,7 +105,7 @@ export function createUazapiDriver({ db, config, log = () => {}, fetchImpl = fet
         headers: { accept: 'application/json', token, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         redirect: 'error',
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
       throw new Error(`UAZAPI ${method} ${p}: sem resposta`); // sem detalhes: a mensagem de rede pode trazer a URL
@@ -145,6 +145,22 @@ export function createUazapiDriver({ db, config, log = () => {}, fetchImpl = fet
       const number = chatId.endsWith('@g.us') ? chatId : chatId.split('@')[0];
       const r = await call('POST', '/send/text', { number, text });
       return String(r?.messageid || r?.messageId || r?.id || r?.key?.id || '') || null;
+    },
+    /** Baixa o arquivo de UMA mensagem de mídia (a Uazapi decifra e devolve um link válido por ~2 dias). { data: Buffer, mimetype } */
+    async fetchMedia(messageId, maxBytes = 25 * 1024 * 1024) {
+      const r = await call('POST', '/message/download', { id: String(messageId), return_link: true, return_base64: false }, 45_000);
+      const url = str(r?.fileURL) || str(r?.fileUrl) || str(r?.url);
+      if (!url) throw new Error('a Uazapi não devolveu o arquivo');
+      let u; try { u = new URL(url); } catch { throw new Error('link do arquivo inválido'); }
+      if (u.protocol !== 'https:') throw new Error('link do arquivo não é https');
+      if (/^(localhost$|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|\[)/i.test(u.hostname) || /\.(internal|local)$/i.test(u.hostname)) throw new Error('link do arquivo aponta para rede interna');
+      let res;
+      try { res = await fetchImpl(url, { signal: AbortSignal.timeout(60_000), redirect: 'follow' }); } catch { throw new Error('sem resposta ao baixar o arquivo'); } // sem detalhes: o link pode ter credencial
+      if (!res.ok) throw new Error(`HTTP ${res.status} ao baixar o arquivo`);
+      if (Number(res.headers.get('content-length') || 0) > maxBytes) throw new Error('arquivo grande demais');
+      const data = Buffer.from(await res.arrayBuffer());
+      if (data.length > maxBytes) throw new Error('arquivo grande demais');
+      return { data, mimetype: str(r?.mimetype) || str(res.headers.get('content-type')) || '' };
     },
     /** Atualiza a foto de perfil de UMA conversa (chat/find filtrado). `force` ignora a pausa entre tentativas. */
     async refreshPhoto(chatId, { force = false } = {}) {

@@ -10,6 +10,7 @@ import { createWhatsapp } from './src/whatsapp/index.js';
 import { createSsw } from './src/ssw.js';
 import { createRastreio } from './src/rastreio.js';
 import { createOwnerChannel, parseNumbers, maskNumber, DONA_KV } from './src/owner.js';
+import { createMedia, MEDIA_KINDS } from './src/media.js';
 import { createTools } from './src/tools.js';
 import { createDrafter } from './src/drafter.js';
 import * as llm from './src/llm/index.js';
@@ -24,7 +25,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 /** Monta o app Express. Tudo que toca o mundo externo (WhatsApp, IA, SSW) entra por parâmetro, para poder testar. */
-export function createApp({ config, db, wa, ssw, rastreio = { configured: false }, getChain: getChainOpt, brain = null, owner = null, drafter = null, sync = null, fetchImpl = fetch, log = () => {} }) {
+export function createApp({ config, db, wa, ssw, rastreio = { configured: false }, getChain: getChainOpt, brain = null, owner = null, drafter = null, sync = null, media = null, fetchImpl = fetch, log = () => {} }) {
   const getChain = brain ? brain.getChain : getChainOpt;
   const auth = createAuth({ password: config.appPassword, secret: config.sessionSecret, hours: config.sessionHours, db });
   const tools = createTools({ db, ssw, rastreio });
@@ -141,6 +142,19 @@ export function createApp({ config, db, wa, ssw, rastreio = { configured: false 
   api.get('/inbox/:id', needChat, (req, res) => {
     res.json({ conversa: req.chat, mensagens: db.getMessages(req.chat.id, 150) });
   });
+  // Arquivo de uma mensagem (imagem, áudio, vídeo, figurinha, documento): baixado na 1ª abertura e guardado no disco. Só para quem está logado.
+  api.get('/inbox/:id/midia/:mid', needChat, wrap(async (req, res) => {
+    const m = db.getMessage(req.chat.id, req.params.mid);
+    if (!m || !MEDIA_KINDS.has(m.kind)) return res.status(404).json({ erro: 'Arquivo não encontrado' });
+    if (!media) return res.status(501).json({ erro: 'Arquivos indisponíveis' });
+    let r;
+    try { r = await media.get(m.id); } catch (e) { return res.status(e.status || 502).json({ erro: e.message }); }
+    const nome = String(m.meta?.fileName || '').replace(/[^\p{L}\p{N}._ -]/gu, '_').slice(0, 100);
+    res.setHeader('Content-Type', r.tipo.header);
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.setHeader('Content-Disposition', `${r.tipo.inline && req.query.baixar !== '1' ? 'inline' : 'attachment'}${nome ? `; filename*=UTF-8''${encodeURIComponent(nome)}` : ''}`);
+    res.sendFile(r.file, { root: r.root, dotfiles: 'allow' });
+  }));
   // Foto de perfil: o servidor busca a imagem (só de hosts do WhatsApp/Uazapi, sem seguir redirecionamentos) e entrega à tela logada.
   const hostUazapi = (() => { try { return new URL(config.uazapi?.url || '').hostname; } catch { return ''; } })();
   const fotoPermitida = (u) => {
@@ -342,7 +356,9 @@ async function main() {
   log(drafter.enabled ? 'Rascunhos automáticos ligados (a Kiza só prepara; você aprova na aba Aprovações)' : 'Rascunhos automáticos desligados (RASCUNHOS_AUTO=1 liga)');
   log(numbers.length ? (owner.comoCliente() ? `Número da dona (${numbers.map(maskNumber).join(', ')}) tratado como CLIENTE: entra na caixa e a Kiza não responde sozinha` : `Kiza responde sozinha no WhatsApp só para ${numbers.map(maskNumber).join(', ')}`) :'Kiza não responde sozinha a ninguém no WhatsApp (defina WA_RESPONDER_SOMENTE)');
   const sync = createSync({ wa, db, log, dias: config.sync.dias, cadaMin: config.sync.cadaMin });
-  const app = createApp({ config, db, wa, ssw, rastreio, brain, owner, drafter, sync, log });
+  const media = createMedia({ dir: path.join(config.dataDir, 'media'), wa, log });
+  media.start();
+  const app = createApp({ config, db, wa, ssw, rastreio, brain, owner, drafter, sync, media, log });
 
   const server = app.listen(config.port, '0.0.0.0', () => log(`no ar na porta ${config.port} (WhatsApp: ${wa.name})`));
   await wa.init().catch((e) => log(`WhatsApp não iniciou: ${e.message}`));

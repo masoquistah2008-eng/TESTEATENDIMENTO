@@ -365,6 +365,27 @@ const avatar = (c) => { const [bg, fg] = cor(c.id); return `<span class="av" sty
 document.addEventListener('error', (e) => { if (e.target.tagName === 'IMG' && e.target.closest('.av')) e.target.remove(); }, true);
 const hora = (ts) => { const d = new Date(ts * 1000); const h = new Date(); return d.toDateString() === h.toDateString() ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }); };
 const wpp = (s) => esc(s).replace(/\*([^*\n]+)\*/g, '<b>$1</b>');
+// mídia: o texto guardado é só um rótulo ("[imagem]"); o arquivo vem do servidor quando a mensagem é aberta
+const ROTULOS = { '[imagem]': '🖼 Imagem', '[áudio]': '🎤 Áudio', '[vídeo]': '🎬 Vídeo', '[documento]': '📄 Documento', '[figurinha]': '🏷 Figurinha' };
+const previa = (t) => ROTULOS[t] || t;
+const kb = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+function corpo(m, chatId) {
+  const url = `/api/inbox/${enc(chatId)}/midia/${enc(m.id)}`; const x = m.meta || {};
+  const legenda = ROTULOS[m.text] ? '' : wpp(m.text);
+  let midia = '';
+  if (m.kind === 'image') midia = `<a href="${url}" target="_blank" rel="noopener"><img class="mm mi" loading="lazy" alt="imagem" src="${url}"></a>`;
+  else if (m.kind === 'sticker') midia = `<img class="mm ms" loading="lazy" alt="figurinha" src="${url}">`;
+  else if (m.kind === 'audio') midia = `<audio class="mm" controls preload="none" src="${url}"></audio>${x.seconds ? `<span class="muted small"> ${mmss(x.seconds)}</span>` : ''}`;
+  else if (m.kind === 'video') midia = `<video class="mm mv" controls preload="none" playsinline src="${url}"></video>`;
+  else if (m.kind === 'document') midia = `<a class="doc" href="${url}" target="_blank" rel="noopener"><span class="doc-i">📄</span><span><b>${esc(x.fileName || 'documento')}</b><br><span class="muted small">${esc([x.pageCount ? x.pageCount + ' pág.' : '', x.fileLength ? kb(x.fileLength) : ''].filter(Boolean).join(' · '))}</span></span></a><a class="small" href="${url}?baixar=1">baixar</a>`;
+  else if (m.kind === 'call') return '📞 ' + wpp(m.text);
+  return midia ? midia + (legenda ? `<div>${legenda}</div>` : '') : wpp(m.text);
+}
+document.addEventListener('error', (e) => {
+  const t = e.target; if (!t.classList?.contains('mm')) return;
+  const s = document.createElement('span'); s.className = 'mm-erro muted small'; s.textContent = 'Arquivo indisponível (a Uazapi só guarda por ~2 dias).'; t.replaceWith(s);
+}, true);
 
 function setUnread(n) {
   $('#badge-inbox').textContent = n; $('#badge-inbox').classList.toggle('hidden', !n);
@@ -384,7 +405,7 @@ function renderList() {
     <div class="ib-item ${c.unread ? 'unread' : ''} ${c.id === ib.sel ? 'sel' : ''}" data-id="${esc(c.id)}">
       <input type="checkbox" class="ck" ${ib.marcadas.has(c.id) ? 'checked' : ''} aria-label="Selecionar">
       ${avatar(c)}
-      <div class="t"><b>${esc(nomeDe(c))}</b><span>${esc((c.last_from_me ? 'Você: ' : '') + (c.last_text || '').replace(/\s+/g, ' '))}</span></div>
+      <div class="t"><b>${esc(nomeDe(c))}</b><span>${esc((c.last_from_me ? 'Você: ' : '') + previa((c.last_text || '').replace(/\s+/g, ' ')))}</span></div>
       <div class="r"><time>${hora(c.last_ts)}</time>${c.unread ? `<span class="n">${c.unread}</span>` : c.assigned_to ? `<span class="resp">${esc(c.assigned_to)}</span>` : ''}<span class="st ${c.starred ? 'on' : ''}" data-star title="Marcar">${c.starred ? '★' : '☆'}</span></div>
     </div>`).join('') || '<p class="muted small" style="padding:14px">Nenhuma conversa aqui.<br>Faltam as antigas? <button class="link" data-goto="whatsapp" type="button">Importar conversas antigas</button></p>';
   if (ib.temMais && ib.itens.length) $('#ib-itens').insertAdjacentHTML('beforeend', '<button class="link" data-mais type="button" style="margin:10px 14px">Carregar mais conversas</button>');
@@ -432,13 +453,22 @@ function renderChat(msgs, rolar) {
   for (const m of msgs) {
     const d = new Date(m.ts * 1000).toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
     if (d !== dia) { dia = d; out.push(`<div class="dia">${d}</div>`); }
-    out.push(`<div class="mb ${m.from_me ? 'me' : ''}">${wpp(m.text)}<span class="h">${new Date(m.ts * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span></div>`);
+    out.push(`<div class="mb ${m.from_me ? 'me' : ''}">${corpo(m, c.id)}<span class="h">${new Date(m.ts * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span></div>`);
   }
   box.innerHTML = out.join('');
   if (rolar || perto) box.scrollTop = box.scrollHeight;
+  ib.grudado = Boolean(rolar || perto);
   const ult = msgs[msgs.length - 1];
   ib.last = ult ? `${ult.id}:${msgs.length}` : '';
   ib.ultDoCliente = Boolean(ult && !ult.from_me);
+}
+// imagens chegam depois do primeiro desenho: se a pessoa estava no fim da conversa, continua no fim
+{
+  const box = $('#ib-msgs');
+  const fim = () => { if (ib.grudado) box.scrollTop = box.scrollHeight; };
+  box.addEventListener('load', (e) => { if (e.target.classList?.contains('mm')) fim(); }, true);
+  box.addEventListener('error', (e) => { if (e.target.classList?.contains('mm')) fim(); }, true);
+  box.addEventListener('scroll', () => { ib.grudado = box.scrollHeight - box.scrollTop - box.clientHeight < 80; });
 }
 $('#ch-star').addEventListener('click', async () => { if (!ib.sel) return; const r = await api(`/inbox/${enc(ib.sel)}/marcar`, { method: 'POST', body: { favorita: !ib.conversa.starred } }); ib.conversa = r.conversa; $('#ch-star').textContent = r.conversa.starred ? '★' : '☆'; loadInbox(); });
 $('#ch-unread').addEventListener('click', async () => { if (!ib.sel) return; await api(`/inbox/${enc(ib.sel)}/marcar`, { method: 'POST', body: { lida: false } }); loadInbox(); });

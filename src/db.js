@@ -206,6 +206,10 @@ export function openDb(file) {
         WHERE chat_id = ? ORDER BY ts DESC, rowid_ DESC LIMIT ?`).all(chatId, Math.min(Math.max(limit, 1), 300));
       return rows.reverse().map((r) => ({ ...r, meta: parseMeta(r.meta) }));
     },
+    getMessage(chatId, id) {
+      const r = db.prepare('SELECT id, chat_id, from_me, ts, kind, text, meta FROM messages WHERE chat_id = ? AND id = ?').get(chatId, id);
+      return r ? { ...r, meta: parseMeta(r.meta) } : null;
+    },
     searchMessages(term, limit = 20) {
       const words = String(term).split(/\s+/).filter(Boolean).slice(0, 5);
       if (!words.length) return [];
