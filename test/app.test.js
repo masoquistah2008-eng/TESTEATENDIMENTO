@@ -356,6 +356,7 @@ test('canal da dona: só responde ao número da lista (clientes, grupos, própri
   const db = openDb(':memory:');
   const enviados = [];
   const wa = { send: async (chatId, text) => { enviados.push([chatId, text]); } };
+  db.setKv('dona_como_cliente', '0'); // canal pessoal ligado (o padrão é tratar o número da dona como cliente)
   const ch = createOwnerChannel({
     db, numbers: ['5511942599240'], getChain: () => [{ provider: 'groq', model: 'm', apiKey: 'k' }], tools: { defs: [], execute: async () => '' },
     getWa: () => wa, chatFn: async ({ userText }) => '**Ok**: ' + userText,
@@ -373,6 +374,36 @@ test('canal da dona: só responde ao número da lista (clientes, grupos, própri
   // lista vazia = ninguém
   const vazio = createOwnerChannel({ db, numbers: [], getChain: () => [], tools: {}, getWa: () => wa });
   assert.equal(vazio.handle({ ...base, id: '9', chatId: '5511942599240@s.whatsapp.net', phone: '5511942599240', text: 'oi' }), false);
+  db.raw.close();
+});
+
+test('dona como cliente (padrão): número dela não é canal pessoal, Kiza não responde sozinha; interruptor exige login e fica no log', async () => {
+  const db = openDb(':memory:');
+  const enviados = [];
+  const wa = { send: async (c, t) => { enviados.push([c, t]); } };
+  const owner = createOwnerChannel({ db, numbers: ['5511942599240'], getChain: () => [{ provider: 'groq', model: 'm', apiKey: 'k' }], tools: { defs: [], execute: async () => '' }, getWa: () => wa, chatFn: async () => 'oi' });
+  const m = { id: 'x1', kind: 'text', isGroup: false, fromMe: false, ts: db.now(), chatId: '5511942599240@s.whatsapp.net', phone: '5511942599240', text: 'oi' };
+  assert.equal(owner.comoCliente(), true);
+  assert.equal(owner.isOwner(m), false);
+  assert.equal(owner.handle(m), false);
+  await owner.idle();
+  assert.deepEqual(enviados, []);
+  await withServer(async ({ base, db: sdb }) => {
+    assert.equal((await fetch(`${base}/api/whatsapp/dona`, { method: 'POST', headers: H, body: JSON.stringify({ comoCliente: false }) })).status, 401);
+    const cookie = await login(base);
+    const h = { ...H, cookie };
+    let st = await (await fetch(`${base}/api/status`, { headers: h })).json();
+    assert.equal(st.donaComoCliente, true);
+    assert.deepEqual(st.responderSomente, []);
+    assert.equal(st.donaNumeros.length, 1);
+    assert.equal((await fetch(`${base}/api/whatsapp/dona`, { method: 'POST', headers: h, body: JSON.stringify({ comoCliente: 'sim' }) })).status, 400);
+    assert.equal((await fetch(`${base}/api/whatsapp/dona`, { method: 'POST', headers: h, body: JSON.stringify({ comoCliente: false }) })).status, 200);
+    st = await (await fetch(`${base}/api/status`, { headers: h })).json();
+    assert.equal(st.donaComoCliente, false);
+    assert.equal(st.responderSomente.length, 1);
+    assert.equal(sdb.getKv('dona_como_cliente'), '0');
+    assert.ok(sdb.recentAudit(10).some((a) => a.acao === 'dona_como_cliente' && a.detalhe === 'desligado'));
+  }, { owner });
   db.raw.close();
 });
 

@@ -4,6 +4,9 @@ import { chat as kizaChat } from './kiza.js';
 // Qualquer outro número (clientes, grupos) é apenas lido para aprender; nada é enviado sem aprovação na aba "Aprovações".
 // As mensagens desse canal não entram no aprendizado (são conversa com a Kiza, não atendimento).
 
+/** Chave (kv) do interruptor "meu número como cliente": ausente ou '1' = ligado; '0' = canal pessoal da dona. */
+export const DONA_KV = 'dona_como_cliente';
+
 const digitsOf = (v) => String(v ?? '').replace(/\D/g, '');
 
 /** "11 94259-9240, +55 21 99999-0000" -> ['5511942599240', '5521999990000'] */
@@ -36,7 +39,10 @@ export function createOwnerChannel({ db, numbers, getChain, tools, getWa, log = 
   let queue = Promise.resolve();
 
   const phoneOf = (m) => m.phone || (String(m.chatId || '').endsWith('@s.whatsapp.net') ? String(m.chatId).split('@')[0] : '');
-  const isOwner = (m) => !m.isGroup && numbers.length > 0 && numbers.some((n) => sameNumber(n, phoneOf(m)));
+  // Com "dona como cliente" ligado (padrão), o número dela é tratado como qualquer cliente: entra na caixa da equipe,
+  // no aprendizado e a Kiza NÃO responde sozinha (qualquer envio passa por aprovação). Desligado = canal pessoal com a Kiza.
+  const comoCliente = () => db.getKv(DONA_KV) !== '0';
+  const isOwner = (m) => !comoCliente() && !m.isGroup && numbers.length > 0 && numbers.some((n) => sameNumber(n, phoneOf(m)));
 
   async function answer(m) {
     const now = Date.now();
@@ -68,6 +74,7 @@ export function createOwnerChannel({ db, numbers, getChain, tools, getWa, log = 
   return {
     numbers,
     isOwner,
+    comoCliente,
     /** Trata uma mensagem recebida da dona. Retorna true se entrou na fila de resposta. */
     handle(m) {
       if (!isOwner(m) || m.fromMe) return false; // o que a própria conta envia (inclusive as respostas da Kiza) nunca gera resposta

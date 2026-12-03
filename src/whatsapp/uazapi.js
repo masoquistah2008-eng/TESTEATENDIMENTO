@@ -58,7 +58,7 @@ export function parseWebhook(body, nowFn = () => Math.floor(Date.now() / 1000)) 
   const meta = kind === 'text' || kind === 'call' || kind === 'contact' ? null : {
     mimetype: str(c.mimetype), fileName: str(c.fileName) || str(c.title), fileLength: Number(c.fileLength) || null, seconds: Number(c.seconds) || null,
     ptt: kind === 'audio' ? Boolean(c.PTT ?? c.ptt) : null, pageCount: Number(c.pageCount) || null, width: Number(c.width) || null, height: Number(c.height) || null,
-    gif: kind === 'video' ? Boolean(c.gifPlayback) : null,
+    gif: kind === 'video' ? Boolean(c.gifPlayback) : kind === 'sticker' ? Boolean(c.isAnimated) : null,
   };
   let ts = Number(m.messageTimestamp ?? m.timestamp ?? 0);
   if (ts > 1e12) ts = Math.floor(ts / 1000);

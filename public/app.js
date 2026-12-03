@@ -144,7 +144,18 @@ async function refreshStatus() {
   ].map(([k, v]) => `<div class="stat">${esc(k)}<b>${esc(v)}</b></div>`).join('');
   const avisos = [wa.error, s.ia.aviso, s.armazenamento && !s.armazenamento.persistente ? 'O banco não está num Volume da Railway: cada deploy apaga as conversas guardadas (a sincronização traz de volta só os últimos dias). Monte um Volume em /data e defina DATA_DIR=/data.' : '', s.sync?.erro ? 'Última sincronização falhou: ' + s.sync.erro : ''].filter(Boolean);
   if (avisos.length) $('#wa-erro').textContent = avisos.join(' · ');
+  $('#wa-dona-card').classList.toggle('hidden', !(s.donaNumeros || []).length);
+  $('#wa-dona-num').textContent = (s.donaNumeros || []).join(', ');
+  $('#wa-dona').checked = Boolean(s.donaComoCliente);
+  $('#wa-dona-msg').textContent = s.donaComoCliente
+    ? 'Ligado: suas mensagens aparecem em Conversas e entram no aprendizado. A Kiza não responde sozinha; qualquer resposta passa por aprovação.'
+    : 'Desligado: seu número é a conversa pessoal com a Kiza (ela responde sozinha só a você, e nada disso aparece na caixa nem no aprendizado).';
 }
+$('#wa-dona').addEventListener('change', async (e) => {
+  const box = e.target; box.disabled = true;
+  try { await api('/whatsapp/dona', { method: 'POST', body: { comoCliente: box.checked } }); } catch (err) { $('#wa-erro').textContent = err.message; }
+  box.disabled = false; refreshStatus().catch(() => {});
+});
 $('#wa-conectar').addEventListener('click', async () => {
   $('#wa-conectar').disabled = true;
   try { await api('/whatsapp/conectar', { method: 'POST' }); await refreshStatus(); } catch (e) { $('#wa-erro').textContent = e.message; }

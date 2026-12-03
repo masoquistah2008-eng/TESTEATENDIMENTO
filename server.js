@@ -9,7 +9,7 @@ import { createAuth, cleanName } from './src/auth.js';
 import { createWhatsapp } from './src/whatsapp/index.js';
 import { createSsw } from './src/ssw.js';
 import { createRastreio } from './src/rastreio.js';
-import { createOwnerChannel, parseNumbers, maskNumber } from './src/owner.js';
+import { createOwnerChannel, parseNumbers, maskNumber, DONA_KV } from './src/owner.js';
 import { createTools } from './src/tools.js';
 import { createDrafter } from './src/drafter.js';
 import * as llm from './src/llm/index.js';
@@ -60,9 +60,19 @@ export function createApp({ config, db, wa, ssw, rastreio = { configured: false 
   api.post('/senha', auth.setPassword);
   api.get('/auditoria', (_req, res) => res.json(db.recentAudit(50)));
 
+  const donaComoCliente = () => db.getKv(DONA_KV) !== '0';
+  // Interruptor "meu número como cliente" (teste): ligado, o número da dona entra na caixa/aprendizado e a Kiza não responde sozinha a ele.
+  api.post('/whatsapp/dona', (req, res) => {
+    if (!owner || !owner.numbers.length) return res.status(400).json({ erro: 'Nenhum número da dona configurado (WA_RESPONDER_SOMENTE).' });
+    if (typeof req.body?.comoCliente !== 'boolean') return res.status(400).json({ erro: 'Informe comoCliente: true ou false' });
+    db.setKv(DONA_KV, req.body.comoCliente ? '1' : '0');
+    db.audit(req.user, 'dona_como_cliente', req.body.comoCliente ? 'ligado' : 'desligado');
+    res.json({ comoCliente: donaComoCliente() });
+  });
+
   api.get('/status', wrap(async (_req, res) => {
     const chain = getChain();
-    res.json({ whatsapp: await wa.status(), ia: brain ? brain.describe() : llm.describeChain(chain), ssw: ssw.configured, rastreio: Boolean(rastreio.configured), responderSomente: owner ? owner.numbers.map(maskNumber) : [], rascunhosAuto: Boolean(drafter?.enabled), stats: db.stats(), sync: sync ? sync.info() : null, armazenamento: config.armazenamento || null });
+    res.json({ whatsapp: await wa.status(), ia: brain ? brain.describe() : llm.describeChain(chain), ssw: ssw.configured, rastreio: Boolean(rastreio.configured), responderSomente: owner && !donaComoCliente() ? owner.numbers.map(maskNumber) : [], donaNumeros: owner ? owner.numbers.map(maskNumber) : [], donaComoCliente: donaComoCliente(), rascunhosAuto: Boolean(drafter?.enabled), stats: db.stats(), sync: sync ? sync.info() : null, armazenamento: config.armazenamento || null });
   }));
 
   api.post('/whatsapp/conectar', wrap(async (_req, res) => res.json(await wa.connect())));
@@ -330,7 +340,7 @@ async function main() {
   const drafter = createDrafter({ db, getChain: brain.getChain, tools, enabled: config.rascunhos.auto, ignorar: config.rascunhos.ignorar, debounceMs: config.rascunhos.esperaSeg * 1000, maxPerHour: config.rascunhos.maxPorHora, log });
   hooks.drafter = drafter;
   log(drafter.enabled ? 'Rascunhos automáticos ligados (a Kiza só prepara; você aprova na aba Aprovações)' : 'Rascunhos automáticos desligados (RASCUNHOS_AUTO=1 liga)');
-  log(numbers.length ? `Kiza responde sozinha no WhatsApp só para ${numbers.map(maskNumber).join(', ')}` : 'Kiza não responde sozinha a ninguém no WhatsApp (defina WA_RESPONDER_SOMENTE)');
+  log(numbers.length ? (owner.comoCliente() ? `Número da dona (${numbers.map(maskNumber).join(', ')}) tratado como CLIENTE: entra na caixa e a Kiza não responde sozinha` : `Kiza responde sozinha no WhatsApp só para ${numbers.map(maskNumber).join(', ')}`) :'Kiza não responde sozinha a ninguém no WhatsApp (defina WA_RESPONDER_SOMENTE)');
   const sync = createSync({ wa, db, log, dias: config.sync.dias, cadaMin: config.sync.cadaMin });
   const app = createApp({ config, db, wa, ssw, rastreio, brain, owner, drafter, sync, log });
 
