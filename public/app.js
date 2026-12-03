@@ -248,7 +248,19 @@ $('#ce-testar').addEventListener('click', async () => {
 });
 
 // ---------- aprovações ----------
+const STATUS_APROV = { sent: ['Enviada', 'ok'], rejected: ['Recusada', ''], obsolete: ['Obsoleta', ''], error: ['Falhou ao enviar', 'bad'], sending: ['Enviando…', ''] };
+async function loadHistory() {
+  const items = (await api('/aprovacoes?status=historico')).slice(0, 30);
+  $('#hist-aprov').innerHTML = items.map((o) => {
+    const [txt, cls] = STATUS_APROV[o.status] || [o.status, ''];
+    const quem = o.decided_by ? ` por ${esc(o.decided_by)}` : '';
+    const motivo = o.error ? ` · ${esc(o.error)}` : '';
+    return `<div class="hist-item"><span class="pill-st ${cls}">${txt}</span> <b>${esc(label({ name: o.name, phone: o.phone, id: o.chat_id }))}</b> <span class="muted small">${quem} · ${when(o.decided_at || o.created_at)}${motivo}</span>
+      <div class="muted small hist-txt">${esc(String(o.text).replace(/\s+/g, ' ').slice(0, 160))}</div></div>`;
+  }).join('') || '<p class="muted small">Ainda não há histórico.</p>';
+}
 async function loadApprovals() {
+  loadHistory().catch(() => {});
   const items = await api('/aprovacoes');
   $('#pendentes').innerHTML = items.map((o) => `
     <div class="draft" data-id="${o.id}">
@@ -509,7 +521,8 @@ function renderCarta(c) {
   const linhas = String(c.contexto).split('\n').map((l) => l.match(/^\[(.+?)\]\s*(Cliente|Atendimento):\s*(.*)$/)).filter(Boolean);
   $('#kl-card').innerHTML = `<div class="card" data-id="${c.id}">
     <div class="muted small">Conversa com ${esc(c.conversa || 'cliente')}</div>
-    <div class="kl-ctx">${linhas.map((m) => `<div class="mb ${m[2] === 'Atendimento' ? 'me' : ''}">${wpp(m[3])}<span class="h">${esc(m[1])}</span></div>`).join('')}</div>
+    <div class="muted small">${linhas.length} mensagens de contexto · a última do cliente é a que eu respondo</div>
+    <div class="kl-ctx" id="kl-ctx">${linhas.map((m, k) => `<div class="mb ${m[2] === 'Atendimento' ? 'me' : ''} ${k === linhas.length - 1 ? 'alvo' : ''}">${wpp(m[3]).replace(/ ⏎ /g, '<br>')}<span class="h">${esc(m[1])}</span></div>`).join('')}</div>
     <div class="kl-box"><b>Eu entendi:</b> ${esc(c.entendi || '—')}</div>
     <div class="kl-box"><b>Eu responderia:</b>\n${wpp(c.resposta || '—')}</div>
     ${c.real_reply ? `<details><summary>Como a equipe respondeu de verdade</summary><div class="kl-box real">${wpp(c.real_reply)}</div></details>` : ''}
@@ -518,6 +531,7 @@ function renderCarta(c) {
     <div id="kl-fix" class="hidden"><label for="kl-txt">Como seria a resposta certa?</label><textarea id="kl-txt" rows="4"></textarea><button class="primary" data-r="salvar">Salvar correção</button></div>
     <p class="erro" id="kl-e2"></p></div>`;
   $('#kl-txt').value = c.real_reply || '';
+  const ctx = $('#kl-ctx'); if (ctx) ctx.scrollTop = ctx.scrollHeight; // abre já na mensagem que está sendo respondida (a última)
 }
 $('#kl-card').addEventListener('click', async (e) => {
   const r = e.target.dataset.r; const box = e.target.closest('[data-id]'); if (!r || !box) return;

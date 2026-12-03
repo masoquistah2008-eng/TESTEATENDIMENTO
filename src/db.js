@@ -388,12 +388,14 @@ export function openDb(file) {
         SELECT m.chat_id, m.id AS msg_id, m.ts, c.name, c.phone FROM messages m JOIN chats c ON c.id = m.chat_id
         WHERE c.is_group = 0 AND m.from_me = 0 AND m.kind = 'text' AND length(m.text) >= 8
           AND EXISTS (SELECT 1 FROM messages r WHERE r.chat_id = m.chat_id AND r.from_me = 1 AND r.ts > m.ts)
+          AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.chat_id = m.chat_id AND x.from_me = 0 AND x.ts > m.ts
+            AND x.ts <= (SELECT MIN(r2.ts) FROM messages r2 WHERE r2.chat_id = m.chat_id AND r2.from_me = 1 AND r2.ts > m.ts))
           AND NOT EXISTS (SELECT 1 FROM learn_cards l WHERE l.chat_id = m.chat_id AND l.msg_id = m.id)
         ORDER BY RANDOM() LIMIT ?`).all(Math.min(Math.max(limit, 1), 100));
     },
     addLearnCard({ chatId, msgId, contexto, entendi, resposta, realReply }) {
       const r = db.prepare('INSERT OR IGNORE INTO learn_cards (chat_id, msg_id, contexto, entendi, resposta, real_reply, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(chatId, String(msgId), String(contexto).slice(0, 3000), entendi ? String(entendi).slice(0, 500) : null, resposta ? String(resposta).slice(0, 1500) : null, realReply ? String(realReply).slice(0, 1500) : null, now());
+        .run(chatId, String(msgId), String(contexto).slice(0, 9000), entendi ? String(entendi).slice(0, 500) : null, resposta ? String(resposta).slice(0, 1500) : null, realReply ? String(realReply).slice(0, 1500) : null, now());
       return r.changes > 0 ? Number(r.lastInsertRowid) : null;
     },
     listLearnCards(status = 'pending', limit = 10) {
