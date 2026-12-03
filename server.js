@@ -5,7 +5,7 @@ import express from 'express';
 import helmet from 'helmet';
 import { config as defaultConfig } from './src/config.js';
 import { openDb } from './src/db.js';
-import { createAuth } from './src/auth.js';
+import { createAuth, cleanName } from './src/auth.js';
 import { createWhatsapp } from './src/whatsapp/index.js';
 import { createSsw } from './src/ssw.js';
 import { createRastreio } from './src/rastreio.js';
@@ -25,7 +25,7 @@ const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).cat
 /** Monta o app Express. Tudo que toca o mundo externo (WhatsApp, IA, SSW) entra por parâmetro, para poder testar. */
 export function createApp({ config, db, wa, ssw, rastreio = { configured: false }, getChain: getChainOpt, brain = null, owner = null, drafter = null, fetchImpl = fetch, log = () => {} }) {
   const getChain = brain ? brain.getChain : getChainOpt;
-  const auth = createAuth({ password: config.appPassword, secret: config.sessionSecret, hours: config.sessionHours });
+  const auth = createAuth({ password: config.appPassword, secret: config.sessionSecret, hours: config.sessionHours, db });
   const tools = createTools({ db, ssw, rastreio });
   const app = express();
   app.set('trust proxy', 1); // Railway termina o HTTPS na frente
@@ -44,7 +44,7 @@ export function createApp({ config, db, wa, ssw, rastreio = { configured: false 
 
   app.post('/api/login', auth.login);
   app.post('/api/logout', auth.logout);
-  app.get('/api/sessao', (req, res) => res.json({ autenticado: auth.isAuthenticated(req) }));
+  app.get('/api/sessao', (req, res) => { const s = auth.session(req); res.json({ autenticado: Boolean(s), usuario: s?.usuario || null, trocarSenha: Boolean(s?.trocarSenha) }); });
 
   // Tudo abaixo exige login. Mutações exigem também o cabeçalho X-Requested-With (barra CSRF de outros sites).
   const api = express.Router();
@@ -55,6 +55,9 @@ export function createApp({ config, db, wa, ssw, rastreio = { configured: false 
     }
     next();
   });
+
+  api.post('/senha', auth.setPassword);
+  api.get('/auditoria', (_req, res) => res.json(db.recentAudit(50)));
 
   api.get('/status', wrap(async (_req, res) => {
     const chain = getChain();
@@ -102,9 +105,13 @@ export function createApp({ config, db, wa, ssw, rastreio = { configured: false 
   const equipe = () => { try { const v = JSON.parse(db.getKv('equipe') || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
   api.get('/equipe', (_req, res) => res.json({ nomes: equipe() }));
   api.put('/equipe', (req, res) => {
-    const nomes = [...new Set((Array.isArray(req.body?.nomes) ? req.body.nomes : []).map((n) => String(n).trim().slice(0, 40)).filter(Boolean))].slice(0, 10);
-    db.setKv('equipe', JSON.stringify(nomes));
-    res.json({ nomes });
+    const nomes = [...new Set((Array.isArray(req.body?.nomes) ? req.body.nomes : []).map(cleanName).filter(Boolean))].slice(0, 10);
+    if (!nomes.some((n) => n.toLowerCase() === req.user.toLowerCase())) return res.status(400).json({ erro: 'Você não pode se remover da equipe' });
+    // manter a grafia exata de quem está logado (a sessão guarda o nome como está cadastrado)
+    const certos = nomes.map((n) => (n.toLowerCase() === req.user.toLowerCase() ? req.user : n));
+    db.setKv('equipe', JSON.stringify(certos));
+    db.audit(req.user, 'equipe_alterada', certos.join(', '));
+    return res.json({ nomes: certos });
   });
   const needChat = (req, res, next) => {
     const chat = db.getChat(req.params.id);
@@ -114,7 +121,9 @@ export function createApp({ config, db, wa, ssw, rastreio = { configured: false 
   };
   api.get('/inbox', (req, res) => {
     const filtro = ['todos', 'nao_lidos', 'recentes', 'marcados'].includes(req.query.filtro) ? req.query.filtro : 'todos';
-    res.json({ itens: db.inbox({ filtro, q: String(req.query.q || '') }), contagem: db.inboxCounts() });
+    const limit = Math.min(Math.max(Number(req.query.limit) || 80, 1), 500);
+    const offset = Math.max(Number(req.query.offset) || 0, 0);
+    res.json({ itens: db.inbox({ filtro, q: String(req.query.q || ''), limit, offset, resp: String(req.query.resp || '').slice(0, 40) }), contagem: db.inboxCounts() });
   });
   api.get('/inbox/:id', needChat, (req, res) => {
     res.json({ conversa: req.chat, mensagens: db.getMessages(req.chat.id, 150) });
@@ -166,7 +175,7 @@ export function createApp({ config, db, wa, ssw, rastreio = { configured: false 
     const texto = String(req.body?.texto || '').trim();
     if (!texto) return res.status(400).json({ erro: 'Escreva a mensagem' });
     if (texto.length > 4000) return res.status(400).json({ erro: 'Mensagem muito longa (máx. 4000 caracteres)' });
-    const autor = String(req.body?.autor || '').trim().slice(0, 40);
+    const autor = req.user; // quem está logado (não vem mais da tela)
     const final = req.body?.assinar && autor ? `*${autor}:*\n\n${texto}` : texto;
     let id;
     try { id = await wa.send(req.chat.id, final); }
@@ -205,7 +214,7 @@ export function createApp({ config, db, wa, ssw, rastreio = { configured: false 
     const card = db.getLearnCard(id);
     if (!card) return res.status(404).json({ erro: 'Pergunta não encontrada' });
     const r = req.body?.resultado;
-    const por = String(req.body?.autor || '').slice(0, 40);
+    const por = req.user;
     let ok;
     if (r === 'certo') ok = db.decideLearnCard(id, 'certo', { por });
     else if (r === 'pular') ok = db.decideLearnCard(id, 'pulado', { por });
@@ -253,7 +262,7 @@ export function createApp({ config, db, wa, ssw, rastreio = { configured: false 
   api.delete('/chat/historico', (_req, res) => { db.clearChatLog(); res.json({ ok: true }); });
 
   api.get('/aprovacoes', (req, res) => {
-    const status = ['pending', 'sent', 'rejected', 'error', 'all'].includes(req.query.status) ? req.query.status : 'pending';
+    const status = ['pending', 'sent', 'rejected', 'error', 'obsolete', 'historico', 'all'].includes(req.query.status) ? req.query.status : 'pending';
     res.json(db.listOutbox(status));
   });
   api.post('/aprovacoes/:id/aprovar', wrap(async (req, res) => {
@@ -262,18 +271,29 @@ export function createApp({ config, db, wa, ssw, rastreio = { configured: false 
     if (!item) return res.status(404).json({ erro: 'Rascunho não encontrado' });
     const edited = typeof req.body?.texto === 'string' ? req.body.texto.trim() : '';
     if (edited) db.setOutboxText(id, edited);
-    if (!db.decideOutbox(id, 'sending')) return res.status(409).json({ erro: 'Este rascunho já foi tratado' });
+    if (!db.decideOutbox(id, 'sending', null, req.user)) return res.status(409).json({ erro: 'Este rascunho já foi tratado' });
+    const texto = edited || item.text;
+    let msgId;
     try {
-      await wa.send(item.chat_id, edited || item.text);
-      db.finishOutbox(id, 'sent');
-      res.json({ ok: true });
+      msgId = await wa.send(item.chat_id, texto);
     } catch (e) {
       db.finishOutbox(id, 'error', String(e.message).slice(0, 300));
-      res.status(502).json({ erro: `Não foi possível enviar: ${e.message}` });
+      return res.status(502).json({ erro: `Não foi possível enviar: ${e.message}` });
     }
+    // Já saiu. Daqui em diante um problema de registro NÃO pode virar "erro de envio" (a mensagem foi entregue ao WhatsApp).
+    const sentId = msgId || `web-${crypto.randomUUID()}`;
+    try {
+      // a mensagem aprovada passa a constar na conversa, com o nome de quem aprovou
+      db.saveMessage({ id: sentId, chatId: item.chat_id, fromMe: true, senderName: req.user, ts: db.now(), kind: 'text', text: texto, status: 'sent' });
+      db.audit(req.user, 'aprovou_envio', `#${id}`);
+    } catch (e) { log(`aprovação #${id}: enviada, mas o registro local falhou (${String(e.message).slice(0, 120)})`); }
+    db.finishOutbox(id, 'sent', null, sentId);
+    res.json({ ok: true });
   }));
   api.post('/aprovacoes/:id/recusar', (req, res) => {
-    res.json({ ok: db.decideOutbox(Number(req.params.id), 'rejected') });
+    const ok = db.decideOutbox(Number(req.params.id), 'rejected', null, req.user);
+    if (ok) db.audit(req.user, 'recusou_envio', `#${req.params.id}`);
+    res.json({ ok });
   });
 
   app.use('/api', api);

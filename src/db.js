@@ -343,7 +343,7 @@ export function openDb(file) {
           (SELECT from_me FROM messages m WHERE m.chat_id = c.id ORDER BY ts DESC, rowid_ DESC LIMIT 1) AS last_from_me,
           (SELECT COUNT(*) FROM messages m WHERE m.chat_id = c.id AND m.from_me = 0 AND m.ts > c.read_ts) AS unread
         FROM chats c WHERE ${where.join(' AND ')}
-        ORDER BY c.last_ts DESC LIMIT @limit OFFSET @offset`).all({ ...args, limit: Math.min(Math.max(limit, 1), 200), offset: Math.max(Number(offset) || 0, 0) });
+        ORDER BY c.last_ts DESC LIMIT @limit OFFSET @offset`).all({ ...args, limit: Math.min(Math.max(limit, 1), 500), offset: Math.max(Number(offset) || 0, 0) });
       return rows.map((r) => ({ ...r, unread: r.unread || (r.unread_forced ? 1 : 0), starred: Boolean(r.starred) }));
     },
     inboxCounts() {

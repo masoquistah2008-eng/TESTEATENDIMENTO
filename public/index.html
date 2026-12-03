@@ -13,11 +13,24 @@
   <main id="login" class="center hidden">
     <form id="login-form" class="card narrow">
       <h1>Kiza · Atendimento</h1>
-      <p class="muted">Acesso restrito.</p>
+      <p class="muted">Acesso restrito à equipe.</p>
+      <label for="usuario">Seu nome</label>
+      <input id="usuario" type="text" autocomplete="username" maxlength="40" required autofocus>
       <label for="senha">Senha</label>
-      <input id="senha" type="password" autocomplete="current-password" required autofocus>
+      <input id="senha" type="password" autocomplete="current-password" required>
       <button type="submit" class="primary">Entrar</button>
+      <p class="muted small">Primeiro acesso ou esqueceu a senha? Entre com a <b>senha da equipe</b> e crie a sua.</p>
       <p id="login-erro" class="erro" role="alert"></p>
+    </form>
+    <form id="senha-form" class="card narrow hidden">
+      <h1>Crie a sua senha</h1>
+      <p class="muted">Olá, <b id="sf-nome"></b>! A senha é só sua (mínimo de 8 caracteres) e substitui a senha da equipe.</p>
+      <label for="sf-nova">Nova senha</label>
+      <input id="sf-nova" type="password" autocomplete="new-password" minlength="8" maxlength="100" required>
+      <label for="sf-rep">Repita a nova senha</label>
+      <input id="sf-rep" type="password" autocomplete="new-password" minlength="8" maxlength="100" required>
+      <button type="submit" class="primary">Salvar e entrar</button>
+      <p id="sf-erro" class="erro" role="alert"></p>
     </form>
   </main>
 
@@ -210,13 +223,28 @@
   <!-- Equipe / quem sou eu -->
   <dialog id="dlg-equipe">
     <form id="eq-form" method="dialog" class="dlg">
-      <h3>Equipe do atendimento</h3>
+      <h3>Conta e equipe</h3>
+      <p>Você entrou como <b id="eq-quem"></b>. <button class="ghost" type="button" id="eq-senha">Trocar minha senha</button></p>
       <label for="eq-nomes">Quem atende? (nomes separados por vírgula)</label>
       <input id="eq-nomes" placeholder="Ex.: Luiz, Ana, Marcos" maxlength="200">
-      <label for="eq-eu">Quem é você neste computador?</label>
-      <select id="eq-eu"></select>
+      <p class="muted small">Quem sai da lista perde o acesso. Pessoa nova entra com a senha da equipe e cria a própria senha.</p>
       <p id="eq-erro" class="erro"></p>
       <div class="row"><button class="primary" type="submit">Salvar</button><button class="ghost" type="button" id="eq-cancelar">Cancelar</button></div>
+    </form>
+  </dialog>
+
+  <!-- Trocar a própria senha -->
+  <dialog id="dlg-senha">
+    <form id="sn-form" method="dialog" class="dlg">
+      <h3>Trocar minha senha</h3>
+      <label for="sn-atual">Senha atual</label>
+      <input id="sn-atual" type="password" autocomplete="current-password" required>
+      <label for="sn-nova">Nova senha (mínimo de 8 caracteres)</label>
+      <input id="sn-nova" type="password" autocomplete="new-password" minlength="8" maxlength="100" required>
+      <label for="sn-rep">Repita a nova senha</label>
+      <input id="sn-rep" type="password" autocomplete="new-password" minlength="8" maxlength="100" required>
+      <p id="sn-erro" class="erro" role="alert"></p>
+      <div class="row"><button class="primary" type="submit">Trocar</button><button class="ghost" type="button" id="sn-cancelar">Cancelar</button></div>
     </form>
   </dialog>
   <script src="/app.js" type="module"></script>

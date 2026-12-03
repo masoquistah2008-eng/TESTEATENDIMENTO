@@ -21,7 +21,7 @@ Ferramentas da Kiza: `listar_conversas`, `ver_conversa`, `buscar_mensagens`, `sa
 ## Atendimento em equipe (aba Conversas) e Kiza-Learn
 
 - **Conversas**: caixa de entrada para a equipe (3 pessoas), no estilo de um CRM: lista (Não lidos / Todos / Recente / Marcados), conversa, e à direita a **Kiza**: o que o cliente quer, sugestão de resposta ("Usar na resposta"), dados já informados, o que falta pedir e responsável. A equipe responde pelo site (a mensagem sai pela linha do atendimento, assinada com o nome de quem enviou) — a Kiza só sugere, nunca envia.
-- **Equipe**: ao entrar, informe os nomes de quem atende e quem é você neste computador (clique no avatar para trocar). O login continua sendo a senha única do site.
+- **Login por pessoa**: cada um entra com o próprio nome e senha (mínimo de 8 caracteres, guardada só como hash scrypt). No **primeiro acesso** (ou se esquecer a senha) entre com seu nome + a `APP_PASSWORD` (a "senha da equipe"/chave-mestra) e crie a sua. Pessoa nova faz o mesmo e passa a constar na equipe. Quem enviou, aprovou ou recusou fica registrado com o nome. Clique no avatar para trocar a senha ou editar a equipe (quem sai da lista perde o acesso). Dica: depois que todos criarem a própria senha, troque a `APP_PASSWORD` e guarde-a só com a dona.
 - **Kiza-Learn**: a Kiza escolhe uma conversa antiga em que a equipe já respondeu, diz o que entendeu e como responderia; a equipe marca *Está certo* ou *Corrigir*. Os exemplos validados entram no prompt da Kiza. Não é gravado nada fora do banco do atendimento.
 - A análise da conversa e o Kiza-Learn enviam o texto da conversa ao provedor de IA configurado (somente gratuitos por padrão), só quando alguém abre a conversa ou pede perguntas.
 
@@ -31,7 +31,7 @@ Veja [.env.example](.env.example). As do cérebro têm os mesmos nomes da Kiza:
 
 | Variável | Para quê |
 |---|---|
-| `APP_PASSWORD` | Senha do site (obrigatória; sem ela ninguém entra) |
+| `APP_PASSWORD` | Chave-mestra da equipe (obrigatória): serve para o primeiro acesso, para quem esqueceu a senha e para cadastrar pessoas novas; depois cada um usa a senha própria |
 | `SESSION_SECRET` | Assina o cookie de login (defina, senão os logins caem a cada reinício) |
 | `CEREBRO_SO_GRATIS` | Padrão **ligado**: só usa provedores gratuitos (`google`, `nvidia`, `groq`, `openrouter`); Claude e Vercel nunca entram, mesmo com chave no ambiente. Use `0` para liberar |
 | `CEREBRO_PROVEDOR` / `CEREBRO_MODELO` / `CEREBRO_API_KEY` | Provedor, modelo e chave do principal. Modelo vazio = o padrão da Kiza (`gemini-3.1-flash-lite`, `nvidia/nemotron-3-ultra-550b-a55b`, `openai/gpt-oss-120b`, `nvidia/nemotron-3-ultra-550b-a55b:free`), conferido na lista do provedor. Uma `CEREBRO_API_KEY` de outro provedor (ex.: `sk-ant-` com `CEREBRO_PROVEDOR=groq`) é ignorada |
@@ -62,7 +62,7 @@ Mantenha **uma réplica só** (a sessão do WhatsApp não pode rodar em duas ins
 
 ## Segurança e privacidade
 
-- Tudo (menos `/health` e o webhook) exige login; cookie `HttpOnly` + `SameSite=Strict`; 5 senhas erradas bloqueiam o IP por 15 min; mutações exigem o cabeçalho `X-Requested-With`.
+- Tudo (menos `/health` e o webhook) exige login por pessoa; cookie `HttpOnly` + `SameSite=Strict` assinado (HMAC) com o nome da pessoa; trocar a senha derruba as outras sessões dela; 5 senhas erradas bloqueiam o IP por 15 min; mutações exigem o cabeçalho `X-Requested-With`; `GET /api/auditoria` mostra quem fez login, trocou senha, aprovou ou recusou envios.
 - A Kiza nunca envia mensagem sem o seu clique em *Aprovar e enviar* (e só uma vez por rascunho).
 - Mensagens de clientes são tratadas como **dados**, nunca como instruções (proteção contra prompt injection), mas ainda assim revise os rascunhos.
 - **Dados de clientes (LGPD):** as mensagens ficam no SQLite do Volume e, quando a Kiza lê conversas ou aprende, **trechos são enviados ao provedor de IA** escolhido. O aprendizado usa apelidos ("Conversa 1") em vez de telefone/nome e pede ao modelo para não guardar CNPJ/CPF/endereço no manual.

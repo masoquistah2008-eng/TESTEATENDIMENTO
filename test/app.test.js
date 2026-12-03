@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.js';
-import { createAuth } from '../src/auth.js';
+import { createAuth, hashPassword, checkPassword } from '../src/auth.js';
 import { buildChain, describeChain } from '../src/llm/providers.js';
 import { pickModel, listModels } from '../src/llm/models.js';
 import { createBrain } from '../src/llm/brain.js';
@@ -42,26 +42,42 @@ test('banco: aprovação só decide uma vez', () => {
   assert.equal(db.listOutbox('pending').length, 0);
 });
 
-test('auth: token assinado, adulterado e expirado', () => {
-  const a = createAuth({ password: 'x', secret: 's3', hours: 1 });
+test('auth: token assinado, adulterado e expirado (cookie guarda a pessoa)', () => {
+  const db = mem();
+  const a = createAuth({ password: 'x', secret: 's3', hours: 1, db });
   const req = (tok) => ({ headers: { cookie: `kiza_session=${encodeURIComponent(tok)}` } });
-  let cookie;
-  a.login({ ip: '1.1.1.1', body: { senha: 'x' }, secure: true }, { setHeader: (_k, v) => { cookie = v; }, json() {}, status() { return this; } });
+  let cookie; let body;
+  a.login({ ip: '1.1.1.1', body: { usuario: 'Luiz', senha: 'x' }, secure: true }, { setHeader: (_k, v) => { cookie = v; }, json(b) { body = b; }, status() { return this; } });
   const tok = decodeURIComponent(cookie.split(';')[0].split('=')[1]);
   assert.match(cookie, /HttpOnly/); assert.match(cookie, /Secure/); assert.match(cookie, /SameSite=Strict/);
-  assert.equal(a.isAuthenticated(req(tok)), true);
+  assert.deepEqual(body, { ok: true, usuario: 'Luiz', trocarSenha: true }); // chave-mestra: obriga a criar senha própria
+  assert.deepEqual(a.session(req(tok)), { usuario: 'Luiz', trocarSenha: true });
   assert.equal(a.isAuthenticated(req(tok.slice(0, -2) + 'xx')), false);
-  const old = createAuth({ password: 'x', secret: 's3', hours: -1 });
-  let c2; old.login({ ip: '2.2.2.2', body: { senha: 'x' } }, { setHeader: (_k, v) => { c2 = v; }, json() {}, status() { return this; } });
+  const old = createAuth({ password: 'x', secret: 's3', hours: -1, db });
+  let c2; old.login({ ip: '2.2.2.2', body: { usuario: 'Luiz', senha: 'x' } }, { setHeader: (_k, v) => { c2 = v; }, json() {}, status() { return this; } });
   assert.equal(a.isAuthenticated(req(decodeURIComponent(c2.split(';')[0].split('=')[1]))), false);
+  db.raw.close();
 });
 
 test('auth: bloqueia após 5 senhas erradas', () => {
-  const a = createAuth({ password: 'certa', secret: 's', hours: 1 });
+  const db = mem();
+  const a = createAuth({ password: 'certa', secret: 's', hours: 1, db });
   const res = () => { const r = { code: 0, status(c) { r.code = c; return r; }, json() {}, setHeader() {} }; return r; };
-  for (let i = 0; i < 5; i++) a.login({ ip: '9.9.9.9', body: { senha: 'errada' } }, res());
-  const r = res(); a.login({ ip: '9.9.9.9', body: { senha: 'certa' } }, r);
+  for (let i = 0; i < 5; i++) a.login({ ip: '9.9.9.9', body: { usuario: 'Luiz', senha: 'errada' } }, res());
+  const r = res(); a.login({ ip: '9.9.9.9', body: { usuario: 'Luiz', senha: 'certa' } }, r);
   assert.equal(r.code, 429);
+  db.raw.close();
+});
+
+test('auth: senha pessoal usa scrypt com sal (nunca a senha em claro) e confere certo/errado', () => {
+  const h1 = hashPassword('minha-senha-123'); const h2 = hashPassword('minha-senha-123');
+  assert.match(h1, /^scrypt\$[0-9a-f]{32}\$[0-9a-f]{128}$/);
+  assert.notEqual(h1, h2); // sal diferente
+  assert.ok(!h1.includes('minha-senha'));
+  assert.equal(checkPassword('minha-senha-123', h1), true);
+  assert.equal(checkPassword('minha-senha-124', h1), false);
+  assert.equal(checkPassword('qualquer', ''), false);
+  assert.equal(checkPassword('qualquer', 'lixo$a$b'), false);
 });
 
 test('cérebro: cadeia compatível com as variáveis da Kiza', () => {
@@ -127,9 +143,12 @@ async function withServer(fn, over = {}) {
   try { await fn({ base, db, sent }); } finally { await new Promise((r) => server.close(r)); }
 }
 const H = { 'content-type': 'application/json', 'x-requested-with': 'kiza' };
-async function login(base) {
-  const r = await fetch(`${base}/api/login`, { method: 'POST', headers: H, body: JSON.stringify({ senha: 'senha-teste' }) });
-  return r.headers.get('set-cookie').split(';')[0];
+/** Entra como `usuario` pelo caminho real: chave-mestra (APP_PASSWORD) -> cria a senha pessoal -> cookie definitivo. */
+async function login(base, usuario = 'Luiz') {
+  const r = await fetch(`${base}/api/login`, { method: 'POST', headers: H, body: JSON.stringify({ usuario, senha: 'senha-teste' }) });
+  const provisorio = r.headers.get('set-cookie').split(';')[0];
+  const s = await fetch(`${base}/api/senha`, { method: 'POST', headers: { ...H, cookie: provisorio }, body: JSON.stringify({ nova: 'senha-pessoal-' + usuario }) });
+  return s.headers.get('set-cookie').split(';')[0];
 }
 
 test('http: tudo exige login; login certo libera; CSRF barrado', async () => {
@@ -137,8 +156,9 @@ test('http: tudo exige login; login certo libera; CSRF barrado', async () => {
     assert.equal((await fetch(`${base}/api/status`)).status, 401);
     assert.equal((await fetch(`${base}/api/conversas`)).status, 401);
     assert.equal((await fetch(`${base}/health`)).status, 200);
-    const bad = await fetch(`${base}/api/login`, { method: 'POST', headers: H, body: JSON.stringify({ senha: 'errada' }) });
+    const bad = await fetch(`${base}/api/login`, { method: 'POST', headers: H, body: JSON.stringify({ usuario: 'Luiz', senha: 'errada' }) });
     assert.equal(bad.status, 401);
+    assert.equal((await fetch(`${base}/api/login`, { method: 'POST', headers: H, body: JSON.stringify({ senha: 'senha-teste' }) })).status, 401); // sem nome não entra
     const cookie = await login(base);
     const ok = await fetch(`${base}/api/status`, { headers: { cookie } });
     assert.equal(ok.status, 200);
@@ -155,7 +175,9 @@ test('http: aprovar envia uma única vez; recusar não envia', async () => {
   await withServer(async ({ base, db, sent }) => {
     db.saveMessage({ id: '1', chatId: 'c@s.whatsapp.net', ts: 1, text: 'oi' });
     const a = db.addOutbox('c@s.whatsapp.net', 'Texto A', 'x');
-    const b = db.addOutbox('c@s.whatsapp.net', 'Texto B', 'x');
+    db.saveMessage({ id: '2', chatId: 'd@s.whatsapp.net', ts: 1, text: 'oi' });
+    const b = db.addOutbox('d@s.whatsapp.net', 'Texto B', 'x');
+    const mesmaConversa = db.addOutbox('c@s.whatsapp.net', 'Outro rascunho da mesma conversa', 'x');
     const cookie = await login(base);
     const h = { ...H, cookie };
     const r1 = await fetch(`${base}/api/aprovacoes/${a}/aprovar`, { method: 'POST', headers: h, body: JSON.stringify({ texto: 'Texto A editado' }) });
@@ -164,6 +186,63 @@ test('http: aprovar envia uma única vez; recusar não envia', async () => {
     assert.equal(r2.status, 409);
     await fetch(`${base}/api/aprovacoes/${b}/recusar`, { method: 'POST', headers: h, body: '{}' });
     assert.deepEqual(sent, [['c@s.whatsapp.net', 'Texto A editado']]);
+    // rastro: quem decidiu, mensagem gravada na conversa com o nome de quem aprovou, histórico e auditoria
+    assert.equal(db.getOutbox(a).decided_by, 'Luiz'); assert.equal(db.getOutbox(a).status, 'sent'); assert.ok(db.getOutbox(a).sent_msg_id);
+    assert.equal(db.getOutbox(b).decided_by, 'Luiz'); assert.equal(db.getOutbox(b).status, 'rejected');
+    assert.equal(db.getOutbox(mesmaConversa).status, 'obsolete'); // a conversa andou: rascunho antigo dela não pode mais ser aprovado
+    assert.equal((await fetch(`${base}/api/aprovacoes/${mesmaConversa}/aprovar`, { method: 'POST', headers: h, body: '{}' })).status, 409);
+    const ultima = db.getMessages('c@s.whatsapp.net').at(-1);
+    assert.equal(ultima.text, 'Texto A editado'); assert.equal(ultima.from_me, 1); assert.equal(ultima.sender_name, 'Luiz');
+    const hist = await fetch(`${base}/api/aprovacoes?status=historico`, { headers: h }).then((r) => r.json());
+    assert.deepEqual(hist.filter((x) => x.status !== 'obsolete').map((x) => [x.id, x.status, x.decided_by]).sort(), [[a, 'sent', 'Luiz'], [b, 'rejected', 'Luiz']].sort());
+    assert.deepEqual((await fetch(`${base}/api/auditoria`, { headers: h }).then((r) => r.json())).map((x) => x.acao).filter((x) => /envio/.test(x)).sort(), ['aprovou_envio', 'recusou_envio']);
+  });
+});
+
+test('http: login por pessoa (chave-mestra só para criar a senha própria; troca derruba sessões; equipe controla o acesso)', async () => {
+  await withServer(async ({ base, db }) => {
+    const post = (p, body, cookie) => fetch(`${base}${p}`, { method: 'POST', headers: cookie ? { ...H, cookie } : H, body: JSON.stringify(body) });
+    const get = (p, cookie) => fetch(`${base}${p}`, { headers: cookie ? { cookie } : {} });
+    // 1) primeiro acesso com a chave-mestra: só consegue definir a senha
+    const r1 = await post('/api/login', { usuario: ' Luiz ', senha: 'senha-teste' });
+    assert.equal(r1.status, 200); assert.deepEqual(await r1.json(), { ok: true, usuario: 'Luiz', trocarSenha: true });
+    const prov = r1.headers.get('set-cookie').split(';')[0];
+    assert.deepEqual(await get('/api/sessao', prov).then((r) => r.json()), { autenticado: true, usuario: 'Luiz', trocarSenha: true });
+    const bloq = await get('/api/inbox', prov); assert.equal(bloq.status, 403); assert.equal((await bloq.json()).trocarSenha, true);
+    assert.equal((await post('/api/senha', { nova: 'curta' }, prov)).status, 400);                 // mínimo de 8
+    assert.equal((await post('/api/senha', { nova: 'senha-teste' }, prov)).status, 400);           // não pode ser a da equipe
+    const s1 = await post('/api/senha', { nova: 'senha-do-luiz-1' }, prov); assert.equal(s1.status, 200);
+    const luiz = s1.headers.get('set-cookie').split(';')[0];
+    assert.equal((await get('/api/inbox', luiz)).status, 200);
+    assert.equal((await get('/api/status', prov)).status, 401); // a sessão provisória morre quando a senha é definida
+    assert.ok(db.getUserHash('Luiz').startsWith('scrypt$')); // guardado como hash, com o nome cadastrado
+    // 2) entra com a senha própria; nome sem diferenciar maiúsculas; senha errada barra
+    const r2 = await post('/api/login', { usuario: 'LUIZ', senha: 'senha-do-luiz-1' });
+    assert.equal(r2.status, 200); assert.equal((await r2.json()).trocarSenha, false);
+    assert.equal((await post('/api/login', { usuario: 'Luiz', senha: 'senha-do-luiz-2' })).status, 401);
+    assert.equal((await post('/api/login', { usuario: '<b>x</b>', senha: 'senha-teste' })).status, 401); // nome inválido
+    // 3) pessoa nova entra com a chave-mestra e vira membro; a senha do Luiz não vale para ela
+    const ana0 = await post('/api/login', { usuario: 'Ana', senha: 'senha-teste' });
+    const ana = (await post('/api/senha', { nova: 'senha-da-ana-123' }, ana0.headers.get('set-cookie').split(';')[0])).headers.get('set-cookie').split(';')[0];
+    assert.deepEqual((await get('/api/equipe', luiz).then((r) => r.json())).nomes, ['Luiz', 'Ana']);
+    assert.equal((await post('/api/login', { usuario: 'Ana', senha: 'senha-do-luiz-1' })).status, 401);
+    // 4) trocar a senha exige a atual e derruba as outras sessões da pessoa
+    assert.equal((await post('/api/senha', { atual: 'errada', nova: 'senha-do-luiz-2' }, luiz)).status, 401);
+    const s2 = await post('/api/senha', { atual: 'senha-do-luiz-1', nova: 'senha-do-luiz-2' }, luiz); assert.equal(s2.status, 200);
+    assert.equal((await get('/api/inbox', luiz)).status, 401);
+    const luiz2 = s2.headers.get('set-cookie').split(';')[0];
+    assert.equal((await get('/api/inbox', luiz2)).status, 200);
+    // 5) cada um aparece com o próprio nome; sair da equipe derruba o acesso
+    const chat = '5511911112222@s.whatsapp.net'; db.saveMessage({ id: 'm1', chatId: chat, ts: db.now(), text: 'oi' });
+    await post(`/api/inbox/${encodeURIComponent(chat)}/enviar`, { texto: 'Bom dia', assinar: true }, ana);
+    assert.equal(db.getMessages(chat).at(-1).sender_name, 'Ana');
+    const put = (nomes) => fetch(`${base}/api/equipe`, { method: 'PUT', headers: { ...H, cookie: luiz2 }, body: JSON.stringify({ nomes }) });
+    assert.equal((await put(['Luiz'])).status, 200);
+    assert.equal((await get('/api/inbox', ana)).status, 401);
+    // 6) a auditoria guarda quem fez o quê (sem senhas)
+    const aud = (await get('/api/auditoria', luiz2).then((r) => r.json())).map((x) => x.acao);
+    for (const a of ['login_chave_mestra', 'senha_definida', 'senha_trocada', 'pessoa_cadastrada', 'login', 'login_falhou', 'equipe_alterada']) assert.ok(aud.includes(a), `auditoria sem ${a}`);
+    assert.ok(!JSON.stringify(db.recentAudit(200)).includes('senha-do-luiz'));
   });
 });
 
@@ -424,7 +503,8 @@ test('http: equipe, enviar pela caixa de entrada (assina, guarda e marca lida), 
     db.saveMessage({ id: 'm1', chatId: chat, ts: db.now(), text: 'oi, coleta?', chatName: 'Cliente A', phone: '5511911112222' });
     const h = { ...H, cookie: await login(base) };
     const j = (r) => r.json();
-    assert.deepEqual((await fetch(`${base}/api/equipe`, { headers: h }).then(j)).nomes, []);
+    assert.deepEqual((await fetch(`${base}/api/equipe`, { headers: h }).then(j)).nomes, ['Luiz']); // quem entrou com a chave-mestra já consta
+    assert.equal((await fetch(`${base}/api/equipe`, { method: 'PUT', headers: h, body: JSON.stringify({ nomes: ['Ana'] }) })).status, 400); // ninguém se remove sozinho
     await fetch(`${base}/api/equipe`, { method: 'PUT', headers: h, body: JSON.stringify({ nomes: ['Luiz', ' Ana ', 'Luiz'] }) });
     assert.deepEqual((await fetch(`${base}/api/equipe`, { headers: h }).then(j)).nomes, ['Luiz', 'Ana']);
 
@@ -433,7 +513,7 @@ test('http: equipe, enviar pela caixa de entrada (assina, guarda e marca lida), 
 
     const e = `${base}/api/inbox/${encodeURIComponent(chat)}`;
     assert.equal((await fetch(`${e}/enviar`, { method: 'POST', headers: h, body: JSON.stringify({ texto: '  ' }) })).status, 400);
-    const ok = await fetch(`${e}/enviar`, { method: 'POST', headers: h, body: JSON.stringify({ texto: 'Olá, Bom dia!', autor: 'Luiz', assinar: true }) });
+    const ok = await fetch(`${e}/enviar`, { method: 'POST', headers: h, body: JSON.stringify({ texto: 'Olá, Bom dia!', autor: 'Intruso', assinar: true }) }); // o autor vem do login, não da tela
     assert.equal(ok.status, 200);
     assert.deepEqual(sent, [[chat, '*Luiz:*\n\nOlá, Bom dia!']]);
     const det = await fetch(e, { headers: h }).then(j);

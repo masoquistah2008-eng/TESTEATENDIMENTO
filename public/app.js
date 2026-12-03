@@ -11,7 +11,8 @@ async function api(path, { method = 'GET', body } = {}) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && path !== '/login') { showLogin(); throw new Error('Sessão expirada'); }
+  if (res.status === 401 && path !== '/login' && (path !== '/senha' || data.erro === 'Não autenticado')) { showLogin(); throw new Error('Sessão expirada'); }
+  if (res.status === 403 && data.trocarSenha) { showCreatePassword(); throw new Error(data.erro); }
   if (!res.ok) throw new Error(data.erro || `Erro ${res.status}`);
   return data;
 }
@@ -35,20 +36,54 @@ const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString('pt-BR', { day: '2
 const label = (c) => c.name || (c.phone ? '+' + c.phone : c.id);
 
 // ---------- login / sessão ----------
-function showLogin() { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); clearInterval(pollTimer); $('#senha').focus(); }
-async function showApp() {
+let eu = ''; // quem está logado (vem do servidor; não dá mais para escolher "quem sou eu")
+function showLogin() {
+  $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); clearInterval(pollTimer);
+  $('#senha-form').classList.add('hidden'); $('#login-form').classList.remove('hidden');
+  $('#usuario').value = $('#usuario').value || localStorage.getItem('kiza_usuario') || '';
+  ($('#usuario').value ? $('#senha') : $('#usuario')).focus();
+}
+function showCreatePassword() {
+  $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); clearInterval(pollTimer);
+  $('#login-form').classList.add('hidden'); $('#senha-form').classList.remove('hidden');
+  $('#sf-nome').textContent = eu || 'colega'; $('#sf-erro').textContent = ''; $('#sf-nova').focus();
+}
+async function showApp(usuario) {
+  if (usuario) eu = usuario;
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
-  await Promise.all([refreshStatus(), loadChatHistory(), loadTeam(true)]);
+  await Promise.all([refreshStatus(), loadChatHistory(), loadTeam()]);
   await loadInbox(true).catch(() => {});
   clearInterval(pollTimer);
   pollTimer = setInterval(() => { refreshStatus().catch(() => {}); pollInbox().catch(() => {}); }, 3000);
 }
 $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault(); $('#login-erro').textContent = '';
-  try { await api('/login', { method: 'POST', body: { senha: $('#senha').value } }); $('#senha').value = ''; await showApp(); }
-  catch (err) { $('#login-erro').textContent = err.message; }
+  try {
+    const r = await api('/login', { method: 'POST', body: { usuario: $('#usuario').value, senha: $('#senha').value } });
+    $('#senha').value = ''; eu = r.usuario; localStorage.setItem('kiza_usuario', r.usuario);
+    if (r.trocarSenha) showCreatePassword(); else await showApp(r.usuario);
+  } catch (err) { $('#login-erro').textContent = err.message; }
+});
+$('#senha-form').addEventListener('submit', async (e) => {
+  e.preventDefault(); $('#sf-erro').textContent = '';
+  if ($('#sf-nova').value !== $('#sf-rep').value) { $('#sf-erro').textContent = 'As duas senhas não são iguais.'; return; }
+  try { await api('/senha', { method: 'POST', body: { nova: $('#sf-nova').value } }); $('#sf-nova').value = ''; $('#sf-rep').value = ''; await showApp(); }
+  catch (err) { if (err.message !== 'Sessão expirada') $('#sf-erro').textContent = err.message; }
 });
 $('#sair').addEventListener('click', async () => { await api('/logout', { method: 'POST' }).catch(() => {}); showLogin(); });
+
+// Carrega uma aba; se falhar, mostra o motivo e um botão para tentar de novo (antes a falha virava erro solto no console).
+function runTab(name, fn) {
+  const sec = $('#tab-' + name); if (!sec) return;
+  sec.querySelector(':scope > .tab-erro')?.remove();
+  Promise.resolve().then(fn).catch((e) => {
+    if (e.message === 'Sessão expirada') return;
+    const d = document.createElement('div'); d.className = 'tab-erro'; d.setAttribute('role', 'alert');
+    d.innerHTML = `<span>Não consegui carregar: ${esc(e.message)}</span> <button class="ghost" type="button">Tentar de novo</button>`;
+    d.querySelector('button').addEventListener('click', () => runTab(name, fn));
+    sec.prepend(d);
+  });
+}
 
 // ---------- abas ----------
 $('#tabs').addEventListener('click', (e) => {
@@ -59,12 +94,12 @@ $('#tabs').addEventListener('click', (e) => {
   $('#top-title').textContent = b.dataset.title || b.textContent.trim();
   $('#top-sub').textContent = b.dataset.title || '';
   $('#top-kz').classList.toggle('hidden', tab !== 'conversas');
-  if (tab === 'conversas') loadInbox().catch(() => {});
-  if (tab === 'kizalearn') loadKl();
-  if (tab === 'aprendizado') loadLearning();
-  if (tab === 'aprovacoes') loadApprovals();
-  if (tab === 'cerebro') loadBrain();
-  if (tab === 'whatsapp') refreshStatus();
+  if (tab === 'conversas') runTab('conversas', () => loadInbox());
+  if (tab === 'kizalearn') runTab('kizalearn', loadKl);
+  if (tab === 'aprendizado') runTab('aprendizado', loadLearning);
+  if (tab === 'aprovacoes') runTab('aprovacoes', loadApprovals);
+  if (tab === 'cerebro') runTab('cerebro', loadBrain);
+  if (tab === 'whatsapp') runTab('whatsapp', refreshStatus);
 });
 
 // ---------- status (WhatsApp + selo de pendências) ----------
@@ -252,23 +287,22 @@ pintarTema();
 
 // ---------- equipe / quem sou eu ----------
 let equipe = [];
-let eu = localStorage.getItem('kiza_eu') || '';
 const initials = (n) => String(n || '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || '?';
 const nomesDoCampo = () => [...new Set($('#eq-nomes').value.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean))].slice(0, 10);
-function paintMe() { $('#me-btn').textContent = eu ? initials(eu) : '?'; $('#me-btn').title = eu ? `Você: ${eu} (clique para trocar)` : 'Quem é você?'; }
-function fillEq() {
-  const nomes = nomesDoCampo(); const atual = $('#eq-eu').value || eu;
-  $('#eq-eu').innerHTML = nomes.map((n) => `<option>${esc(n)}</option>`).join('');
-  $('#eq-eu').value = nomes.includes(atual) ? atual : nomes[0] || '';
-}
-function openTeamDialog() { $('#eq-nomes').value = equipe.join(', '); $('#eq-erro').textContent = ''; fillEq(); if (!$('#dlg-equipe').open) $('#dlg-equipe').showModal(); }
-async function loadTeam(ask) {
+function paintMe() { $('#me-btn').textContent = eu ? initials(eu) : '?'; $('#me-btn').title = eu ? `Você: ${eu} (conta e equipe)` : 'Conta e equipe'; }
+function openTeamDialog() { $('#eq-quem').textContent = eu; $('#eq-nomes').value = equipe.join(', '); $('#eq-erro').textContent = ''; if (!$('#dlg-equipe').open) $('#dlg-equipe').showModal(); }
+async function loadTeam() {
   equipe = (await api('/equipe').catch(() => ({ nomes: [] }))).nomes;
-  if (eu && equipe.length && !equipe.includes(eu)) eu = '';
   paintMe();
-  if (ask && (!equipe.length || !eu)) openTeamDialog();
 }
-$('#eq-nomes').addEventListener('input', fillEq);
+$('#eq-senha').addEventListener('click', () => { $('#dlg-equipe').close(); $('#sn-erro').textContent = ''; $('#sn-form').reset(); $('#dlg-senha').showModal(); $('#sn-atual').focus(); });
+$('#sn-cancelar').addEventListener('click', () => $('#dlg-senha').close());
+$('#sn-form').addEventListener('submit', async (e) => {
+  e.preventDefault(); $('#sn-erro').textContent = '';
+  if ($('#sn-nova').value !== $('#sn-rep').value) { $('#sn-erro').textContent = 'As duas senhas não são iguais.'; return; }
+  try { await api('/senha', { method: 'POST', body: { atual: $('#sn-atual').value, nova: $('#sn-nova').value } }); $('#sn-form').reset(); $('#dlg-senha').close(); }
+  catch (err) { if (err.message !== 'Sessão expirada') $('#sn-erro').textContent = err.message; }
+});
 $('#me-btn').addEventListener('click', openTeamDialog);
 $('#eq-cancelar').addEventListener('click', () => $('#dlg-equipe').close());
 $('#eq-form').addEventListener('submit', async (e) => {
@@ -277,13 +311,12 @@ $('#eq-form').addEventListener('submit', async (e) => {
   if (!nomes.length) { $('#eq-erro').textContent = 'Escreva pelo menos um nome.'; return; }
   try {
     equipe = (await api('/equipe', { method: 'PUT', body: { nomes } })).nomes;
-    eu = $('#eq-eu').value || equipe[0]; localStorage.setItem('kiza_eu', eu);
     paintMe(); $('#dlg-equipe').close(); renderDetalhes();
   } catch (err) { $('#eq-erro').textContent = err.message; }
 });
 
 // ---------- conversas (caixa de entrada da equipe) ----------
-const ib = { filtro: 'nao_lidos', q: '', itens: [], sel: null, last: '', marcadas: new Set(), conversa: null, ai: null };
+const ib = { filtro: 'nao_lidos', q: '', limite: 80, itens: [], sel: null, last: '', marcadas: new Set(), conversa: null, ai: null };
 const enc = encodeURIComponent;
 const CORES = [['#fde8c8', '#92400e'], ['#dbeafe', '#1e40af'], ['#dcfce7', '#166534'], ['#fce7f3', '#9d174d'], ['#ede9fe', '#5b21b6'], ['#fee2e2', '#991b1b'], ['#cffafe', '#155e75']];
 const cor = (s) => CORES[[...String(s)].reduce((a, c) => a + c.charCodeAt(0), 0) % CORES.length];
@@ -301,9 +334,9 @@ function setUnread(n) {
   $('#ib-n').textContent = n; $('#ib-n').classList.toggle('hidden', !n);
 }
 async function loadInbox(primeira = false) {
-  const r = await api(`/inbox?filtro=${ib.filtro}&q=${enc(ib.q)}`);
+  const r = await api(`/inbox?filtro=${ib.filtro}&q=${enc(ib.q)}&limit=${ib.limite}`);
   if (primeira && ib.filtro === 'nao_lidos' && !r.contagem.nao_lidos) { ib.filtro = 'todos'; syncFiltro(); return loadInbox(); }
-  ib.itens = r.itens;
+  ib.itens = r.itens; ib.temMais = r.itens.length >= ib.limite;
   // a conversa aberta continua em "Não lidos" até você trocar de conversa (como no WhatsApp)
   if (ib.filtro === 'nao_lidos' && !ib.q && ib.sel && ib.pinned?.id === ib.sel && !ib.itens.some((c) => c.id === ib.sel)) ib.itens.unshift({ ...ib.pinned, unread: 0 });
   setUnread(r.contagem.nao_lidos); renderList();
@@ -317,11 +350,12 @@ function renderList() {
       <div class="t"><b>${esc(nomeDe(c))}</b><span>${esc((c.last_from_me ? 'Você: ' : '') + (c.last_text || '').replace(/\s+/g, ' '))}</span></div>
       <div class="r"><time>${hora(c.last_ts)}</time>${c.unread ? `<span class="n">${c.unread}</span>` : c.assigned_to ? `<span class="resp">${esc(c.assigned_to)}</span>` : ''}<span class="st ${c.starred ? 'on' : ''}" data-star title="Marcar">${c.starred ? '★' : '☆'}</span></div>
     </div>`).join('') || '<p class="muted small" style="padding:14px">Nenhuma conversa aqui.<br>Faltam as antigas? <button class="link" data-goto="whatsapp" type="button">Importar conversas antigas</button></p>';
+  if (ib.temMais && ib.itens.length) $('#ib-itens').insertAdjacentHTML('beforeend', '<button class="link" data-mais type="button" style="margin:10px 14px">Carregar mais conversas</button>');
   $('#ib-lidas').classList.toggle('hidden', !ib.marcadas.size);
 }
-$('#ib-tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-f]'); if (!b) return; ib.filtro = b.dataset.f; syncFiltro(); loadInbox().catch(() => {}); });
+$('#ib-tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-f]'); if (!b) return; ib.filtro = b.dataset.f; ib.limite = 80; syncFiltro(); loadInbox().catch(() => {}); });
 let buscaT;
-$('#ib-busca').addEventListener('input', (e) => { clearTimeout(buscaT); buscaT = setTimeout(() => { ib.q = e.target.value; if (ib.q && ib.filtro === 'nao_lidos') { ib.filtro = 'todos'; syncFiltro(); } loadInbox().catch(() => {}); }, 300); });
+$('#ib-busca').addEventListener('input', (e) => { clearTimeout(buscaT); buscaT = setTimeout(() => { ib.q = e.target.value; ib.limite = 80; if (ib.q && ib.filtro === 'nao_lidos') { ib.filtro = 'todos'; syncFiltro(); } loadInbox().catch(() => {}); }, 300); });
 $('#ib-selall').addEventListener('change', (e) => { ib.marcadas = new Set(e.target.checked ? ib.itens.map((c) => c.id) : []); renderList(); });
 $('#ib-lidas').addEventListener('click', async () => {
   await Promise.all([...ib.marcadas].map((id) => api(`/inbox/${enc(id)}/marcar`, { method: 'POST', body: { lida: true } }).catch(() => {})));
@@ -329,6 +363,7 @@ $('#ib-lidas').addEventListener('click', async () => {
 });
 $('#ib-itens').addEventListener('click', async (e) => {
   if (e.target.dataset.goto) { $(`#tabs [data-tab="${e.target.dataset.goto}"]`).click(); return; }
+  if (e.target.dataset.mais !== undefined) { ib.limite += 80; loadInbox().catch(() => {}); return; }
   const it = e.target.closest('.ib-item'); if (!it) return; const id = it.dataset.id;
   if (e.target.matches('.ck')) { e.target.checked ? ib.marcadas.add(id) : ib.marcadas.delete(id); $('#ib-lidas').classList.toggle('hidden', !ib.marcadas.size); return; }
   if (e.target.matches('[data-star]')) { const c = ib.itens.find((x) => x.id === id); await api(`/inbox/${enc(id)}/marcar`, { method: 'POST', body: { favorita: !c.starred } }); loadInbox(); if (id === ib.sel) openChat(id, { silencioso: true }); return; }
@@ -378,7 +413,7 @@ $('#ib-form').addEventListener('submit', async (e) => {
   if (!eu) { openTeamDialog(); return; }
   $('#ib-erro').textContent = ''; $('#ib-enviar').disabled = true;
   try {
-    await api(`/inbox/${enc(ib.sel)}/enviar`, { method: 'POST', body: { texto, autor: eu, assinar: $('#ib-assinar').checked } });
+    await api(`/inbox/${enc(ib.sel)}/enviar`, { method: 'POST', body: { texto, assinar: $('#ib-assinar').checked } });
     $('#ib-txt').value = ''; await openChat(ib.sel, { silencioso: true });
     $('#ib-msgs').scrollTop = $('#ib-msgs').scrollHeight;
   } catch (err) { $('#ib-erro').textContent = err.message; }
@@ -487,7 +522,7 @@ function renderCarta(c) {
 $('#kl-card').addEventListener('click', async (e) => {
   const r = e.target.dataset.r; const box = e.target.closest('[data-id]'); if (!r || !box) return;
   if (r === 'corrigir') { $('#kl-fix').classList.remove('hidden'); $('#kl-txt').focus(); return; }
-  const body = { autor: eu, resultado: r === 'salvar' ? 'corrigir' : r };
+  const body = { resultado: r === 'salvar' ? 'corrigir' : r };
   if (r === 'salvar') body.correcao = $('#kl-txt').value;
   try { await api(`/kizalearn/${box.dataset.id}/responder`, { method: 'POST', body }); loadKl(); }
   catch (err) { $('#kl-e2').textContent = err.message; }
@@ -495,6 +530,9 @@ $('#kl-card').addEventListener('click', async (e) => {
 
 // ---------- início ----------
 (async () => {
-  try { const s = await fetch('/api/sessao', { credentials: 'same-origin' }).then((r) => r.json()); s.autenticado ? await showApp() : showLogin(); }
+  try {
+    const s = await fetch('/api/sessao', { credentials: 'same-origin' }).then((r) => r.json());
+    if (!s.autenticado) showLogin(); else if (s.trocarSenha) { eu = s.usuario; showCreatePassword(); } else await showApp(s.usuario);
+  }
   catch { showLogin(); }
 })();
