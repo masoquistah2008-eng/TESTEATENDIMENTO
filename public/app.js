@@ -57,6 +57,7 @@ $('#tabs').addEventListener('click', (e) => {
   $$('.tab').forEach((s) => s.classList.toggle('hidden', s.id !== 'tab-' + tab));
   if (tab === 'aprendizado') loadLearning();
   if (tab === 'aprovacoes') loadApprovals();
+  if (tab === 'cerebro') loadBrain();
   if (tab === 'whatsapp') refreshStatus();
 });
 
@@ -146,6 +147,51 @@ $('#conversas').addEventListener('click', async (e) => {
   const box = $('#conversa-det'); box.classList.remove('hidden');
   box.innerHTML = `<h3>${esc(label(r.conversa))}</h3>` + r.mensagens.map((m) => `<p><b>${m.from_me ? 'Atendimento' : esc(m.sender_name || 'Cliente')}</b> <span class="muted small">${when(m.ts)}</span><br>${esc(m.text)}</p>`).join('');
   box.scrollIntoView({ behavior: 'smooth' });
+});
+
+// ---------- cérebro ----------
+function showBrain(ia) {
+  $('#ce-estado').textContent = ia.configurado ? `Em uso: ${ia.principal}` + (ia.fallbacks.length ? ` (reservas: ${ia.fallbacks.join(', ')})` : '') : (ia.aviso || 'Nenhuma IA configurada.');
+}
+async function loadBrain() {
+  $('#ce-erro').textContent = '';
+  const c = await api('/cerebro');
+  showBrain(c.ia);
+  const prov = $('#ce-prov');
+  const cur = prov.value || c.escolha?.provider || '';
+  prov.innerHTML = c.provedores.map((p) => `<option value="${esc(p.id)}" ${p.temChave ? '' : 'disabled'}>${esc(p.id)}${p.temChave ? '' : ' (sem chave)'}</option>`).join('');
+  const first = c.provedores.find((p) => p.temChave)?.id;
+  prov.value = c.provedores.some((p) => p.id === cur && p.temChave) ? cur : first || '';
+  await loadModels();
+}
+async function loadModels() {
+  const mod = $('#ce-mod'); const p = $('#ce-prov').value;
+  if (!p) { mod.innerHTML = '<option value="">—</option>'; return; }
+  mod.innerHTML = '<option value="">(carregando…)</option>';
+  try {
+    const list = await api('/cerebro/modelos?provedor=' + encodeURIComponent(p));
+    mod.innerHTML = list.map((m) => `<option value="${esc(m.id)}">${esc(m.id)}${m.tools ? '' : ' (sem ferramentas)'}</option>`).join('') || '<option value="">(nenhum)</option>';
+  } catch (e) { mod.innerHTML = '<option value="">—</option>'; $('#ce-erro').textContent = e.message; }
+}
+$('#ce-prov').addEventListener('change', loadModels);
+$('#ce-usar').addEventListener('click', async () => {
+  $('#ce-erro').textContent = '';
+  try { const r = await api('/cerebro/escolher', { method: 'POST', body: { provedor: $('#ce-prov').value, modelo: $('#ce-mod').value } }); showBrain(r.ia); }
+  catch (e) { $('#ce-erro').textContent = e.message; }
+});
+$('#ce-auto').addEventListener('click', async () => { const r = await api('/cerebro/automatico', { method: 'POST' }); showBrain(r.ia); });
+$('#ce-procurar').addEventListener('click', async () => {
+  const b = $('#ce-procurar'); b.disabled = true; $('#ce-erro').textContent = '';
+  try { const r = await api('/cerebro/procurar', { method: 'POST' }); showBrain(r.ia); } catch (e) { $('#ce-erro').textContent = e.message; }
+  b.disabled = false;
+});
+$('#ce-testar').addEventListener('click', async () => {
+  const b = $('#ce-testar'); b.disabled = true; $('#ce-erro').textContent = ''; $('#ce-teste').innerHTML = '<p class="muted">Testando…</p>';
+  try {
+    const r = await api('/cerebro/testar', { method: 'POST' });
+    $('#ce-teste').innerHTML = r.map((x) => `<p>${x.ok ? '✅' : '❌'} <b>${esc(x.provedor)}:${esc(x.modelo)}</b> <span class="muted small">${x.ms} ms</span><br><span class="small">${esc(x.ok ? x.resposta : x.erro)}</span></p>`).join('') || '<p class="muted">Nenhuma IA configurada.</p>';
+  } catch (e) { $('#ce-erro').textContent = e.message; $('#ce-teste').innerHTML = ''; }
+  b.disabled = false;
 });
 
 // ---------- aprovações ----------

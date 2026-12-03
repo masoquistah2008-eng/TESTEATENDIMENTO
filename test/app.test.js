@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { openDb } from '../src/db.js';
 import { createAuth } from '../src/auth.js';
 import { buildChain, describeChain } from '../src/llm/providers.js';
+import { pickModel, listModels } from '../src/llm/models.js';
+import { createBrain } from '../src/llm/brain.js';
+import { createRastreio } from '../src/rastreio.js';
 import { createTools } from '../src/tools.js';
 import { buildTranscript } from '../src/learn.js';
 import { describeMessage } from '../src/whatsapp/baileys.js';
@@ -58,13 +61,13 @@ test('auth: bloqueia após 5 senhas erradas', () => {
 
 test('cérebro: cadeia compatível com as variáveis da Kiza', () => {
   assert.deepEqual(buildChain({}), []);
-  const c = buildChain({ CEREBRO_PROVEDOR: 'anthropic', CEREBRO_API_KEY: 'k1' });
+  const c = buildChain({ CEREBRO_PROVEDOR: 'anthropic', CEREBRO_API_KEY: 'k1', CEREBRO_SO_GRATIS: '0' });
   assert.deepEqual(c, [{ provider: 'anthropic', model: 'claude-opus-5-5', apiKey: 'k1' }]);
   const g = buildChain({ CEREBRO_PROVEDOR: 'groq', CEREBRO_MODELO: 'm1', CEREBRO_API_KEY: 'kg', CEREBRO_FALLBACKS: 'openrouter:vendor/model:free, google:gem-1, semchave:x', OPENROUTER_API_KEY: 'ko', GOOGLE_API_KEY: 'kgo' });
   assert.deepEqual(g.map((x) => `${x.provider}:${x.model}`), ['groq:m1', 'openrouter:vendor/model:free', 'google:gem-1']);
   assert.equal(describeChain(g).principal, 'groq:m1');
   assert.ok(!JSON.stringify(describeChain(g)).includes('kg')); // nunca mostra chave
-  assert.match(describeChain([], { CEREBRO_PROVEDOR: 'groq' }).aviso, /CEREBRO_MODELO/);
+  assert.match(describeChain([], { CEREBRO_PROVEDOR: 'groq' }).aviso, /CEREBRO_PROVEDOR|Cérebro/);
 });
 
 test('ferramentas: propor_envio cria rascunho, ensinamento salva, id inválido falha', async () => {
@@ -182,7 +185,75 @@ test('backup: gera arquivo legível e respeita a retenção', async () => {
 });
 
 test('cérebro: CEREBRO_PROVEDOR vazio deduz o provedor pelo formato da chave (caso da Kiza)', () => {
-  const env = { CEREBRO_PROVEDOR: '', CEREBRO_MODELO: '', CEREBRO_API_KEY: 'sk-ant-usr-exemplo', GROQ_API_KEY: 'gsk_exemplo' };
-  assert.deepEqual(buildChain(env), [{ provider: 'anthropic', model: 'claude-opus-5-5', apiKey: 'sk-ant-usr-exemplo' }]);
+  const env = { CEREBRO_PROVEDOR: '', CEREBRO_MODELO: '', CEREBRO_API_KEY: 'sk-ant-usr-exemplo', GROQ_API_KEY: 'gsk_exemplo', CEREBRO_SO_GRATIS: '0' };
+  assert.deepEqual(buildChain(env)[0], { provider: 'anthropic', model: 'claude-opus-5-5', apiKey: 'sk-ant-usr-exemplo' });
   assert.equal(buildChain({ CEREBRO_API_KEY: 'gsk_x', CEREBRO_MODELO: 'm' })[0].provider, 'groq');
+});
+
+test('cérebro: por padrão NUNCA usa Claude/Vercel, mesmo com a chave sk-ant no ambiente (caso real da Kiza)', () => {
+  const env = {
+    CEREBRO_PROVEDOR: 'anthropic', CEREBRO_MODELO: 'claude-opus-5-5', CEREBRO_API_KEY: 'sk-ant-usr-exemplo',
+    GROQ_API_KEY: 'gsk_g', GOOGLE_API_KEY: 'AIza_g', NVIDIA_API_KEY: 'nvapi-n', OPENROUTER_API_KEY: 'sk-or-o', VERCEL_AI_GATEWAY_KEY: 'vck_v', ANTHROPIC_API_KEY: 'sk-ant-outra',
+  };
+  const ids = buildChain(env).map((x) => x.provider + ':' + x.model);
+  assert.deepEqual(ids, ['google:gemini-3.1-flash-lite', 'nvidia:nvidia/nemotron-3-ultra-550b-a55b', 'groq:openai/gpt-oss-120b', 'openrouter:nvidia/nemotron-3-ultra-550b-a55b:free']);
+  assert.ok(!JSON.stringify(buildChain(env)).includes('sk-ant'));
+});
+
+test('cérebro: chave de outro provedor em CEREBRO_API_KEY não é usada no principal; modelo claude em provedor gratuito é ignorado', () => {
+  const env = { CEREBRO_PROVEDOR: 'groq', CEREBRO_MODELO: 'claude-opus-5-5', CEREBRO_API_KEY: 'sk-ant-usr-exemplo', GROQ_API_KEY: 'gsk_certa' };
+  assert.deepEqual(buildChain(env), [{ provider: 'groq', model: 'openai/gpt-oss-120b', apiKey: 'gsk_certa' }]);
+  assert.deepEqual(buildChain({ CEREBRO_PROVEDOR: 'groq', CEREBRO_API_KEY: 'sk-ant-usr-exemplo' }), []);
+});
+
+test('cérebro: fallbacks só com o nome do provedor, escolha da tela e modelo descoberto', () => {
+  const env = { CEREBRO_PROVEDOR: 'groq', CEREBRO_MODELO: 'm1', GROQ_API_KEY: 'gsk_a', GOOGLE_API_KEY: 'AIza_b', CEREBRO_FALLBACKS: 'google' };
+  assert.deepEqual(buildChain(env).map((x) => x.provider + ':' + x.model), ['groq:m1', 'google:gemini-3.1-flash-lite']);
+  const o = buildChain(env, { override: { provider: 'google', model: 'gemini-x' }, auto: {} });
+  assert.equal(o[0].provider + ':' + o[0].model, 'google:gemini-x');
+  assert.equal(buildChain({ GROQ_API_KEY: 'gsk_a' }, { auto: { groq: 'achado-1' } })[0].model, 'achado-1');
+});
+
+test('cérebro: escolha dos modelos (preferido da Kiza, filtros) e listagem', async () => {
+  assert.equal(pickModel('groq', [{ id: 'openai/gpt-oss-120b', free: true, tools: true }, { id: 'llama-3.3-70b-versatile', free: true, tools: true }]), 'openai/gpt-oss-120b');
+  assert.equal(pickModel('groq', [{ id: 'llama-3.3-70b-versatile', free: true, tools: true }, { id: 'x', free: true, tools: true }]), 'llama-3.3-70b-versatile');
+  assert.equal(pickModel('openrouter', [{ id: 'pago/modelo', free: false, tools: true }]), null);
+  const fake = async () => ({ ok: true, json: async () => ({ data: [
+    { id: 'whisper-large-v3' }, { id: 'meta/llama-guard' }, { id: 'a/b:free', pricing: { prompt: '0', completion: '0' }, supported_parameters: ['tools'] },
+    { id: 'c/d', pricing: { prompt: '0.1', completion: '0.1' }, supported_parameters: ['tools'] }, { id: 'e/f:free', supported_parameters: ['temperature'] },
+  ] }) });
+  const list = await listModels({ provider: 'openrouter', apiKey: 'sk-or-x', fetchImpl: fake });
+  assert.deepEqual(list.map((m) => [m.id, m.free, m.tools]), [['a/b:free', true, true], ['c/d', false, true], ['e/f:free', true, false]]);
+  assert.equal(pickModel('openrouter', list), 'a/b:free');
+});
+
+test('cérebro: brain guarda a escolha no banco e recusa provedor pago, sem chave ou nome inválido', () => {
+  const db = openDb(':memory:');
+  const brain = createBrain({ db, env: { GROQ_API_KEY: 'gsk_a', ANTHROPIC_API_KEY: 'sk-ant-x' } });
+  brain.choose('groq', 'openai/gpt-oss-20b');
+  assert.equal(brain.getChain()[0].model, 'openai/gpt-oss-20b');
+  assert.throws(() => brain.choose('anthropic', 'claude-opus-5-5'), /gratuitos/);
+  assert.throws(() => brain.choose('google', 'x'), /sem chave/);
+  assert.throws(() => brain.choose('groq', 'nome inválido!'), /inválido/);
+  brain.clearChoice();
+  assert.equal(brain.getChain()[0].model, 'openai/gpt-oss-120b');
+  assert.ok(!brain.providers().some((p) => p.id === 'anthropic' || p.id === 'vercel'));
+  db.raw.close();
+});
+
+test('rastreio (n8n): chama o webhook com UM identificador e a ferramenta só existe se configurada', async () => {
+  let seen;
+  const fetchImpl = async (url, init) => { seen = { url, init }; return { ok: true, status: 200, text: async () => JSON.stringify({ status: 'Entregue' }), json: async () => ({ status: 'Entregue' }) }; };
+  const r = createRastreio({ url: 'https://n8n.exemplo/webhook/rastreio', token: 'tok', header: 'x-api-key', fetchImpl });
+  assert.equal(r.configured, true);
+  await r.consultar({ nota_fiscal: '12345' });
+  assert.equal(seen.url, 'https://n8n.exemplo/webhook/rastreio');
+  assert.equal(seen.init.headers['x-api-key'], 'tok');
+  assert.deepEqual(JSON.parse(seen.init.body), { nota_fiscal: '12345' });
+  await assert.rejects(() => r.consultar({}));
+  assert.equal(createRastreio({ url: '' }).configured, false);
+  const db = openDb(':memory:');
+  assert.ok(!createTools({ db, ssw: { configured: false }, rastreio: { configured: false } }).defs.some((d) => d.name === 'consultar_rastreio'));
+  assert.ok(createTools({ db, ssw: { configured: false }, rastreio: r }).defs.some((d) => d.name === 'consultar_rastreio'));
+  db.raw.close();
 });

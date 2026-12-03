@@ -1,6 +1,6 @@
 import * as llm from './llm/index.js';
 
-const KNOWLEDGE_CAP = 14_000;
+const KNOWLEDGE_CAP = 6_000; // camadas gratuitas limitam tokens/minuto
 
 function nowBr() {
   return new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'full', timeStyle: 'short' });
@@ -39,7 +39,7 @@ export async function chat({ db, chain, tools, userText, log }) {
   const text = String(userText || '').trim();
   if (!text) throw new Error('Mensagem vazia');
   if (text.length > 8000) throw new Error('Mensagem muito longa (máx. 8000 caracteres)');
-  const history = db.recentChatLog(20).map((m) => ({ role: m.role, content: m.content }));
+  const history = db.recentChatLog(10).map((m) => ({ role: m.role, content: m.content }));
   // a API exige que a conversa comece com "user"
   while (history.length && history[0].role !== 'user') history.shift();
   history.push({ role: 'user', content: text });

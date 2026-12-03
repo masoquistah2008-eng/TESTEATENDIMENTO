@@ -1,7 +1,7 @@
 // Ferramentas que a Kiza pode usar. Tudo é leitura, EXCETO propor_envio, que só cria um rascunho
 // que a dona precisa aprovar na aba "Aprovações" — a Kiza nunca envia mensagem sozinha.
 
-const MAX_OUT = 14_000; // caracteres devolvidos por chamada (protege o contexto)
+const MAX_OUT = 6_000; // caracteres devolvidos por chamada (protege o contexto)
 
 const fmtTs = (ts) => new Date(ts * 1000).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const chatLabel = (c) => c.name || (c.phone ? `+${c.phone}` : c.id);
@@ -13,7 +13,7 @@ function limitOutput(obj) {
   return s.length <= MAX_OUT ? s : s.slice(0, MAX_OUT) + '…(truncado)';
 }
 
-export function createTools({ db, ssw }) {
+export function createTools({ db, ssw, rastreio }) {
   const defs = [
     {
       name: 'listar_conversas',
@@ -70,6 +70,17 @@ export function createTools({ db, ssw }) {
     });
   }
 
+  if (rastreio?.configured) {
+    defs.push({
+      name: 'consultar_rastreio',
+      description: 'Consulta o rastreio de uma carga no banco da Campinense (ocorrências, status, previsão de entrega, canhoto). Somente leitura. Use para "onde está a NF X?". Informe só UM: nota_fiscal (apenas o número) ou ctrc. Nunca invente status: se vier vazio, diga que não encontrou.',
+      parameters: { type: 'object', properties: {
+        nota_fiscal: { type: 'string', description: 'Número da NF, só dígitos' },
+        ctrc: { type: 'string', description: 'CTRC, ex.: GRU103058-2' },
+      } },
+    });
+  }
+
   async function execute(name, input = {}) {
     switch (name) {
       case 'listar_conversas': {
@@ -111,6 +122,10 @@ export function createTools({ db, ssw }) {
         if (!texto) throw new Error('texto é obrigatório');
         const id = db.addOutbox(chat.id, texto, input.motivo);
         return `Rascunho #${id} criado para ${chatLabel(chat)}. Ainda NÃO foi enviado: a dona precisa aprovar na aba Aprovações.`;
+      }
+      case 'consultar_rastreio': {
+        if (!rastreio?.configured) throw new Error('Consulta de rastreio não configurada');
+        return limitOutput(await rastreio.consultar({ nota_fiscal: input.nota_fiscal, ctrc: input.ctrc }));
       }
       case 'consultar_nota_ssw': {
         if (!ssw?.configured) throw new Error('Consulta SSW não configurada');

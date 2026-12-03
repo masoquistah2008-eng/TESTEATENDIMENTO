@@ -28,6 +28,7 @@
         <button data-tab="conversar" class="active">Conversar</button>
         <button data-tab="whatsapp">WhatsApp <span id="wa-dot" class="dot off"></span></button>
         <button data-tab="aprendizado">Aprendizado</button>
+        <button data-tab="cerebro">Cérebro</button>
         <button data-tab="aprovacoes">Aprovações <span id="badge" class="badge hidden">0</span></button>
       </nav>
       <button id="sair" class="ghost">Sair</button>
@@ -85,6 +86,29 @@
         <h3>Conversas guardadas</h3>
         <ul id="conversas" class="list"></ul>
         <div id="conversa-det" class="md hidden"></div>
+      </div>
+    </section>
+
+    <section id="tab-cerebro" class="tab hidden">
+      <div class="card">
+        <h2>Cérebro (IA)</h2>
+        <p id="ce-estado" class="muted"></p>
+        <p class="muted small">Só provedores <b>gratuitos</b> (Groq, Google, OpenRouter, NVIDIA). Se um falhar, a Kiza tenta o próximo sozinha.</p>
+        <div class="row">
+          <button id="ce-procurar" class="ghost">Procurar modelo gratuito</button>
+          <button id="ce-testar" class="primary">Testar agora</button>
+        </div>
+        <p id="ce-erro" class="erro"></p>
+        <div id="ce-teste"></div>
+      </div>
+      <div class="card">
+        <h3>Escolher manualmente</h3>
+        <div class="row">
+          <select id="ce-prov"></select>
+          <select id="ce-mod"><option value="">(carregando…)</option></select>
+          <button id="ce-usar" class="primary">Usar este</button>
+          <button id="ce-auto" class="ghost">Voltar ao automático</button>
+        </div>
       </div>
     </section>
 

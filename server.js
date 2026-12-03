@@ -7,8 +7,10 @@ import { openDb } from './src/db.js';
 import { createAuth } from './src/auth.js';
 import { createWhatsapp } from './src/whatsapp/index.js';
 import { createSsw } from './src/ssw.js';
+import { createRastreio } from './src/rastreio.js';
 import { createTools } from './src/tools.js';
 import * as llm from './src/llm/index.js';
+import { createBrain } from './src/llm/brain.js';
 import { chat } from './src/kiza.js';
 import { learnNow, startAutoLearn } from './src/learn.js';
 import { startBackups } from './src/backup.js';
@@ -17,9 +19,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 /** Monta o app Express. Tudo que toca o mundo externo (WhatsApp, IA, SSW) entra por parâmetro, para poder testar. */
-export function createApp({ config, db, wa, ssw, getChain, log = () => {} }) {
+export function createApp({ config, db, wa, ssw, rastreio = { configured: false }, getChain: getChainOpt, brain = null, log = () => {} }) {
+  const getChain = brain ? brain.getChain : getChainOpt;
   const auth = createAuth({ password: config.appPassword, secret: config.sessionSecret, hours: config.sessionHours });
-  const tools = createTools({ db, ssw });
+  const tools = createTools({ db, ssw, rastreio });
   const app = express();
   app.set('trust proxy', 1); // Railway termina o HTTPS na frente
   app.disable('x-powered-by');
@@ -51,7 +54,7 @@ export function createApp({ config, db, wa, ssw, getChain, log = () => {} }) {
 
   api.get('/status', wrap(async (_req, res) => {
     const chain = getChain();
-    res.json({ whatsapp: await wa.status(), ia: llm.describeChain(chain), ssw: ssw.configured, stats: db.stats() });
+    res.json({ whatsapp: await wa.status(), ia: brain ? brain.describe() : llm.describeChain(chain), ssw: ssw.configured, rastreio: Boolean(rastreio.configured), stats: db.stats() });
   }));
 
   api.post('/whatsapp/conectar', wrap(async (_req, res) => res.json(await wa.connect())));
@@ -60,6 +63,21 @@ export function createApp({ config, db, wa, ssw, getChain, log = () => {} }) {
     await wa.disconnect();
     res.json({ ok: true });
   }));
+
+  // Cérebro (IA): escolher provedor/modelo gratuito, procurar modelo e testar
+  const needBrain = (_req, res, next) => (brain ? next() : res.status(404).json({ erro: 'Indisponível' }));
+  api.get('/cerebro', needBrain, (_req, res) => {
+    res.json({ ia: brain.describe(), provedores: brain.providers(), escolha: brain.override() });
+  });
+  api.get('/cerebro/modelos', needBrain, wrap(async (req, res) => {
+    try { res.json(await brain.models(String(req.query.provedor || ''))); } catch (e) { res.status(400).json({ erro: e.message }); }
+  }));
+  api.post('/cerebro/escolher', needBrain, (req, res) => {
+    try { brain.choose(req.body?.provedor, req.body?.modelo); res.json({ ia: brain.describe() }); } catch (e) { res.status(400).json({ erro: e.message }); }
+  });
+  api.post('/cerebro/automatico', needBrain, (_req, res) => { brain.clearChoice(); res.json({ ia: brain.describe() }); });
+  api.post('/cerebro/procurar', needBrain, wrap(async (_req, res) => { await brain.refresh(); res.json({ ia: brain.describe() }); }));
+  api.post('/cerebro/testar', needBrain, wrap(async (_req, res) => res.json(await brain.test())));
 
   api.get('/conversas', (req, res) => {
     res.json(db.listChats({ limit: 100, includeGroups: req.query.grupos === '1' }));
@@ -150,16 +168,20 @@ async function main() {
   const db = openDb(path.join(config.dataDir, 'kiza-atendimento.db'));
   const wa = createWhatsapp({ db, config, log });
   const ssw = createSsw(config.ssw);
-  const getChain = () => llm.buildChain(process.env);
-  const app = createApp({ config, db, wa, ssw, getChain, log });
+  const rastreio = createRastreio(config.rastreio);
+  const brain = createBrain({ db, log });
+  const app = createApp({ config, db, wa, ssw, rastreio, brain, log });
 
   const server = app.listen(config.port, '0.0.0.0', () => log(`no ar na porta ${config.port} (WhatsApp: ${wa.name})`));
   await wa.init().catch((e) => log(`WhatsApp não iniciou: ${e.message}`));
-  const stopLearn = startAutoLearn({ db, getChain, config, log });
+  brain.refresh().catch((e) => log(`cérebro: ${e.message}`));
+  const brainTimer = setInterval(() => brain.refresh().catch(() => {}), 6 * 3600_000);
+  brainTimer.unref();
+  const stopLearn = startAutoLearn({ db, getChain: brain.getChain, config, log });
   const stopBackup = startBackups({ db, dataDir: config.dataDir, keep: config.backupRetencao, log });
 
   const shutdown = () => {
-    stopLearn(); stopBackup();
+    stopLearn(); stopBackup(); clearInterval(brainTimer);
     server.close(() => { try { db.raw.close(); } catch { /* já fechado */ } process.exit(0); });
     setTimeout(() => process.exit(0), 5000).unref();
   };

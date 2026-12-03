@@ -25,6 +25,9 @@ export const config = {
   // ssw-api (https://github.com/msantospy/ssw-api): consulta de NF/CTRC. O login SSW fica no servidor da ssw-api (SSW_DEFAULT_*).
   ssw: { url: (env.SSW_API_URL || '').replace(/\/+$/, ''), key: env.SSW_API_KEY || '' },
 
+  // Consulta de rastreio via webhook do n8n (alternativa à ssw-api): o n8n consulta o banco e devolve JSON.
+  rastreio: { url: env.N8N_RASTREIO_URL || '', token: env.N8N_RASTREIO_TOKEN || '', header: env.N8N_RASTREIO_HEADER || 'x-api-key' },
+
   learn: {
     auto: bool(env.APRENDER_AUTO, true),
     everyMin: int(env.APRENDER_A_CADA_MIN, 30),

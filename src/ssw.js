@@ -3,7 +3,7 @@
 
 const DROP = new Set(['conteudo_base64']); // a imagem do canhoto não entra no contexto da IA
 
-function slim(value, depth = 0) {
+export function slim(value, depth = 0) {
   if (Array.isArray(value)) return value.slice(0, 30).map((v) => slim(v, depth + 1));
   if (value && typeof value === 'object') {
     const out = {};

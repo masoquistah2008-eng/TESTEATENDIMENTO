@@ -1,5 +1,8 @@
 import { OPENAI_COMPAT } from './providers.js';
 
+// alguns modelos (Gemma etc.) devolvem o "pensamento" dentro do texto
+const RE_PENSAMENTO = /<(thought|thinking|think|reasoning)>[\s\S]*?(<\/\1>|$)\s*/gi;
+
 /**
  * Conversa com ferramentas no formato "chat/completions" usado por Groq, Google (Gemini), NVIDIA,
  * OpenRouter e Vercel AI Gateway (todos expõem esse formato como API própria).
@@ -15,7 +18,7 @@ export async function runOpenAICompat({ provider, apiKey, model, system, history
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({ model, messages, ...(toolDefs.length ? { tools: toolDefs, tool_choice: 'auto' } : {}) }),
-      signal: AbortSignal.timeout(120_000),
+      signal: AbortSignal.timeout(60_000),
     });
     if (!res.ok) {
       const body = await res.text().catch(() => '');
@@ -26,7 +29,7 @@ export async function runOpenAICompat({ provider, apiKey, model, system, history
     if (!msg) throw new Error(`${provider}: resposta sem mensagem`);
 
     const calls = msg.tool_calls || [];
-    if (!calls.length) return String(msg.content || '').trim();
+    if (!calls.length) return String(msg.content || '').replace(RE_PENSAMENTO, '').trim();
 
     messages.push({ role: 'assistant', content: msg.content ?? null, tool_calls: calls });
     for (const c of calls) {
