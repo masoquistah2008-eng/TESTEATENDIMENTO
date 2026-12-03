@@ -43,11 +43,45 @@ export function cleanTranscript(raw, segundos = null) {
   return { texto: t, semFala: false, suspeito };
 }
 
+/**
+ * Ordena os modelos Gemini da conta para transcrever: estáveis antes de "preview/exp" (esses ficam sobrecarregados),
+ * "flash" antes de "flash-lite" (mais preciso), versão mais nova primeiro. O alias `gemini-flash-latest` sempre existe e vem primeiro.
+ */
+export function rankGemini(nomes) {
+  const ok = [...new Set(nomes.map((n) => String(n).replace(/^models\//, '')))].filter((n) => /^gemini-/.test(n) && !/(image|tts|embedding|live|robotics|computer|native-audio|aqa|imagen|veo|learnlm|vision|thinking|customtools)/i.test(n));
+  const nota = (n) => {
+    const v = Number((/^gemini-(\d+(?:\.\d+)?)/.exec(n) || [])[1] || 0);
+    const estavel = /(preview|exp|\d{2}-\d{2})/i.test(n) ? 0 : 1;
+    const flash = /flash/i.test(n) ? (/lite/i.test(n) ? 1 : 2) : /pro/i.test(n) ? 0 : -1;
+    return [estavel, flash, v];
+  };
+  const lista = ok.filter((n) => /flash/i.test(n)).sort((a, b) => { const x = nota(a); const y = nota(b); return y[0] - x[0] || y[1] - x[1] || y[2] - x[2] || a.localeCompare(b); });
+  const alias = lista.filter((n) => n === 'gemini-flash-latest');
+  return [...alias, ...lista.filter((n) => n !== 'gemini-flash-latest')];
+}
+
 const NOME = { google: 'Gemini', groq: 'Whisper' };
 const ENV = { google: 'GOOGLE_API_KEY', groq: 'GROQ_API_KEY' };
 const erroHttp = (status) => (status === 429 ? 'limite gratuito atingido (tente em alguns minutos)' : `HTTP ${status}`);
 
-export function createTranscriber({ keyFor, modelosGoogle = () => [], motores = ['google', 'groq'], fetchImpl = fetch, maxBytes = 15 * 1024 * 1024, log = () => {} }) {
+export function createTranscriber({ keyFor, modelosGoogle = () => [], modeloFixo = '', motores = ['google', 'groq'], fetchImpl = fetch, maxBytes = 15 * 1024 * 1024, esperaMs = 2000, log = () => {} }) {
+  let cacheModelos = { at: 0, lista: [] };
+  /** Modelos Gemini que a chave realmente enxerga (lista guardada por 6 h); se a consulta falhar, usa o que a Kiza já usa. */
+  async function candidatosGoogle(key) {
+    if (!cacheModelos.lista.length || Date.now() - cacheModelos.at > 6 * 3600_000) {
+      try {
+        const res = await fetchImpl('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': key }, redirect: 'error', signal: AbortSignal.timeout(15_000) });
+        if (res.ok) {
+          const j = await res.json().catch(() => null);
+          const nomes = (j?.models || []).filter((m) => (m.supportedGenerationMethods || ['generateContent']).includes('generateContent')).map((m) => m.name);
+          const lista = rankGemini(nomes);
+          if (lista.length) cacheModelos = { at: Date.now(), lista };
+        }
+      } catch { /* sem a lista: usa os palpites abaixo */ }
+    }
+    return [...new Set([modeloFixo, ...cacheModelos.lista.slice(0, 3), ...modelosGoogle(), 'gemini-flash-latest'].filter(Boolean))].slice(0, 4);
+  }
+
   async function viaGoogle({ data, mime }, key, model) {
     const res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST',
@@ -55,7 +89,7 @@ export function createTranscriber({ keyFor, modelosGoogle = () => [], motores = 
       body: JSON.stringify({ contents: [{ parts: [{ text: PROMPT }, { inline_data: { mime_type: mime, data: Buffer.from(data).toString('base64') } }] }], generationConfig: { temperature: 0, maxOutputTokens: 8192 } }),
       redirect: 'error', signal: AbortSignal.timeout(90_000),
     });
-    if (!res.ok) throw new Error(erroHttp(res.status));
+    if (!res.ok) throw Object.assign(new Error(erroHttp(res.status)), { status: res.status });
     const j = await res.json().catch(() => null);
     const cand = j?.candidates?.[0];
     const texto = (cand?.content?.parts || []).map((p) => p.text || '').join('').trim();
@@ -94,19 +128,25 @@ export function createTranscriber({ keyFor, modelosGoogle = () => [], motores = 
       const semChave = pedidos.filter((m) => !keyFor(m)).map((m) => `${NOME[m]} não configurado (falta ${ENV[m]})`);
       if (!ordem.length) throw new Error(motor ? `${NOME[motor]} não está disponível: ${semChave[0] || 'motor desligado em TRANSCRICAO_MOTORES'}` : 'Nenhum motor de transcrição configurado (precisa de GOOGLE_API_KEY ou GROQ_API_KEY)');
       const falhas = [];
-      const avisos = [...semChave];
+      const falhouMotor = {}; // 1ª falha de cada motor (só vira aviso se OUTRO motor acabou transcrevendo)
       for (const m of ordem) {
         const key = keyFor(m);
-        const modelos = m === 'google' ? [...new Set([...modelosGoogle(), 'gemini-3.1-flash-lite', 'gemini-2.5-flash'].filter(Boolean))].slice(0, 4) : ['whisper-large-v3', 'whisper-large-v3-turbo'];
+        const modelos = m === 'google' ? await candidatosGoogle(key) : ['whisper-large-v3', 'whisper-large-v3-turbo'];
         for (const model of modelos) {
           try {
-            const bruto = m === 'google' ? await viaGoogle(audio, key, model) : await viaGroq(audio, key, model);
+            let bruto;
+            for (let tentativa = 0; ; tentativa++) {
+              try { bruto = m === 'google' ? await viaGoogle(audio, key, model) : await viaGroq(audio, key, model); break; }
+              catch (e) { if (tentativa === 0 && (e.status === 503 || e.status === 500) && m === 'google') { await new Promise((r) => setTimeout(r, esperaMs)); continue; } throw e; } // 503 = modelo sobrecarregado: uma 2ª chance
+            }
             const r = cleanTranscript(bruto, segundos);
-            return { ...r, provedor: m, modelo: model, aviso: avisos.length ? avisos.join('; ') : null };
+            // aviso: só dos motores que vinham ANTES do que funcionou (ex.: "Gemini falhou (HTTP 503)"); o que vem depois não interessa
+            const antes = pedidos.slice(0, pedidos.indexOf(m)).map((p) => (!keyFor(p) ? `${NOME[p]} não configurado (falta ${ENV[p]})` : falhouMotor[p] ? `${NOME[p]} falhou (${falhouMotor[p]})` : null)).filter(Boolean);
+            return { ...r, provedor: m, modelo: model, aviso: antes.length ? antes.join('; ') : null };
           } catch (e) {
             const msg = String(e.message).replace(/\s+/g, ' ').slice(0, 120);
             falhas.push(`${m}/${model}: ${msg}`);
-            if (!avisos.some((a) => a.startsWith(NOME[m]))) avisos.push(`${NOME[m]} falhou (${msg})`);
+            falhouMotor[m] ||= msg;
             log(`transcrição: ${m}/${model} falhou (${msg})`);
             if (/limite gratuito/.test(msg) && m === 'groq') break; // mesma cota para os dois modelos do Groq
           }

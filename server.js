@@ -390,7 +390,7 @@ async function main() {
   const sync = createSync({ wa, db, log, dias: config.sync.dias, cadaMin: config.sync.cadaMin });
   const media = createMedia({ dir: path.join(config.dataDir, 'media'), wa, log });
   const keyFor = makeKeyResolver(process.env);
-  const transcriber = createTranscriber({ keyFor, modelosGoogle: () => brain.getChain().filter((c) => c.provider === 'google').map((c) => c.model), motores: (process.env.TRANSCRICAO_MOTORES || 'google,groq').split(',').map((x) => x.trim()).filter((x) => ['google', 'groq'].includes(x)), log });
+  const transcriber = createTranscriber({ keyFor, modeloFixo: process.env.TRANSCRICAO_MODELO || '', modelosGoogle: () => brain.getChain().filter((c) => c.provider === 'google').map((c) => c.model), motores: (process.env.TRANSCRICAO_MOTORES || 'google,groq').split(',').map((x) => x.trim()).filter((x) => ['google', 'groq'].includes(x)), log });
   media.start();
   const app = createApp({ config, db, wa, ssw, rastreio, brain, owner, drafter, sync, media, transcriber, log });
 
