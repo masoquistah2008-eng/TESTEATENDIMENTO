@@ -51,11 +51,19 @@ test('transcriber: Gemini primeiro (chave no cabeçalho, só o áudio no corpo);
   googleOk = false; pedidos.length = 0;
   const r2 = await t.transcribe({ data: OGG, mimetype: 'audio/ogg', segundos: 5 });
   assert.equal(r2.provedor, 'groq'); assert.equal(r2.modelo, 'whisper-large-v3');
+  assert.match(r2.aviso, /^Gemini falhou \(limite gratuito/); // a tela mostra por que o Gemini não foi usado
+  assert.equal(r.aviso, null);
   const g = pedidos.find((x) => x.url.includes('groq')); assert.equal(g.opt.headers.authorization, 'Bearer gsk_SEGREDO-Q');
+  assert.doesNotMatch(g.opt.body.get('prompt'), /CTRC|SSW/); // frase natural, não lista de termos
   assert.equal(g.opt.body.get('language'), 'pt'); assert.equal(g.opt.body.get('temperature'), '0'); assert.match(g.opt.body.get('file').name, /\.ogg$/);
   // motor forçado
   googleOk = true; pedidos.length = 0;
   assert.equal((await t.transcribe({ data: OGG, motor: 'groq' })).provedor, 'groq'); assert.ok(pedidos.every((x) => x.url.includes('groq')));
+  // sem chave do Gemini: usa o Whisper e diz por quê; forçar o Gemini explica a falta da chave
+  const soGroq = createTranscriber({ keyFor: (p) => (p === 'groq' ? keys.groq : ''), fetchImpl });
+  const r4 = await soGroq.transcribe({ data: OGG });
+  assert.equal(r4.provedor, 'groq'); assert.equal(r4.aviso, 'Gemini não configurado (falta GOOGLE_API_KEY)');
+  await assert.rejects(() => soGroq.transcribe({ data: OGG, motor: 'google' }), /Gemini não está disponível: Gemini não configurado \(falta GOOGLE_API_KEY\)/);
   // tudo falha: erro claro, sem vazar chave
   const ruim = createTranscriber({ keyFor: (p) => keys[p], fetchImpl: async () => ({ ok: false, status: 500 }) });
   await assert.rejects(() => ruim.transcribe({ data: OGG }), (e) => /não consegui transcrever/.test(e.message) && !/SEGREDO/.test(e.message));

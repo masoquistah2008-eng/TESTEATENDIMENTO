@@ -126,6 +126,7 @@ export function openDb(file) {
       detalhe TEXT
     );
   `);
+  addCol('transcricoes', 'aviso', 'TEXT'); // por que o 1º motor não foi usado (ex.: "Gemini sem chave")
 
   const now = () => Math.floor(Date.now() / 1000);
   const META_KEYS = ['mimetype', 'fileName', 'fileLength', 'seconds', 'ptt', 'pageCount', 'width', 'height', 'gif', 'caption'];
@@ -216,21 +217,21 @@ export function openDb(file) {
         SELECT id, from_me, sender_name, ts, kind, text, meta, status FROM messages
         WHERE chat_id = ? ORDER BY ts DESC, rowid_ DESC LIMIT ?`).all(chatId, Math.min(Math.max(limit, 1), 300));
       const tr = rows.some((r) => r.kind === 'audio')
-        ? new Map(db.prepare('SELECT msg_id, texto, provedor, modelo, suspeito FROM transcricoes WHERE chat_id = ?').all(chatId).map((t) => [t.msg_id, t]))
+        ? new Map(db.prepare('SELECT msg_id, texto, provedor, modelo, suspeito, aviso FROM transcricoes WHERE chat_id = ?').all(chatId).map((t) => [t.msg_id, t]))
         : new Map();
       return rows.reverse().map((r) => {
         const t = tr.get(r.id);
-        return { ...r, meta: parseMeta(r.meta), ...(t ? { transcricao: t.texto, transcricao_info: { provedor: t.provedor, modelo: t.modelo, suspeito: Boolean(t.suspeito) } } : {}) };
+        return { ...r, meta: parseMeta(r.meta), ...(t ? { transcricao: t.texto, transcricao_info: { provedor: t.provedor, modelo: t.modelo, suspeito: Boolean(t.suspeito), aviso: t.aviso || null } } : {}) };
       });
     },
     getTranscricao(chatId, msgId) {
-      const t = db.prepare('SELECT texto, provedor, modelo, suspeito, por, at FROM transcricoes WHERE chat_id = ? AND msg_id = ?').get(chatId, msgId);
+      const t = db.prepare('SELECT texto, provedor, modelo, suspeito, aviso, por, at FROM transcricoes WHERE chat_id = ? AND msg_id = ?').get(chatId, msgId);
       return t ? { ...t, suspeito: Boolean(t.suspeito) } : null;
     },
-    saveTranscricao(chatId, msgId, { texto, provedor, modelo, suspeito = false, por = null }) {
-      db.prepare(`INSERT INTO transcricoes (chat_id, msg_id, texto, provedor, modelo, suspeito, por, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(chat_id, msg_id) DO UPDATE SET texto = excluded.texto, provedor = excluded.provedor, modelo = excluded.modelo, suspeito = excluded.suspeito, por = excluded.por, at = excluded.at`)
-        .run(chatId, msgId, String(texto).slice(0, 20000), provedor || null, modelo || null, suspeito ? 1 : 0, por, Math.floor(Date.now() / 1000));
+    saveTranscricao(chatId, msgId, { texto, provedor, modelo, suspeito = false, aviso = null, por = null }) {
+      db.prepare(`INSERT INTO transcricoes (chat_id, msg_id, texto, provedor, modelo, suspeito, aviso, por, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(chat_id, msg_id) DO UPDATE SET texto = excluded.texto, provedor = excluded.provedor, modelo = excluded.modelo, suspeito = excluded.suspeito, aviso = excluded.aviso, por = excluded.por, at = excluded.at`)
+        .run(chatId, msgId, String(texto).slice(0, 20000), provedor || null, modelo || null, suspeito ? 1 : 0, aviso ? String(aviso).slice(0, 300) : null, por, Math.floor(Date.now() / 1000));
     },
     getMessage(chatId, id) {
       const r = db.prepare('SELECT id, chat_id, from_me, ts, kind, text, meta FROM messages WHERE chat_id = ? AND id = ?').get(chatId, id);

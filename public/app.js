@@ -19,6 +19,7 @@ async function api(path, { method = 'GET', body } = {}) {
 
 // ---------- texto seguro ----------
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const MOTOR = { google: 'Gemini', groq: 'Whisper' };
 const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>');
 function md(text) {
   const out = []; let list = false;
@@ -137,6 +138,7 @@ async function refreshStatus() {
     ['Mensagens', st.mensagens], ['Conversas', st.conversas], ['Grupos', st.grupos],
     ['Última mensagem', when(st.ultimaMensagem)], ['Último aprendizado', when(st.ultimoAprendizado)],
     ['IA', s.ia.configurado ? s.ia.principal : 'não configurada'],
+    ['Transcrição de áudio', (s.transcricao || []).length ? s.transcricao.map((m) => MOTOR[m] || m).join(' → ') + (s.transcricao.includes('google') ? '' : ' (sem Gemini: falta GOOGLE_API_KEY)') : 'sem chave (GOOGLE_API_KEY ou GROQ_API_KEY)'],
     ['Rascunhos automáticos', s.rascunhosAuto ? 'ligados (você aprova)' : 'desligados'],
     ['Responde sozinha só a', (s.responderSomente || []).join(', ') || 'ninguém'],
     ['Histórico (sincronização)', s.sync ? (s.sync.rodando ? 'sincronizando…' : s.sync.ultima ? `${when(s.sync.ultima)} · ${s.sync.novas ?? 0} novas` : 'ainda não rodou') : '—'],
@@ -370,11 +372,10 @@ const ROTULOS = { '[imagem]': '🖼 Imagem', '[áudio]': '🎤 Áudio', '[vídeo
 const previa = (t) => ROTULOS[t] || t;
 const kb = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
-const MOTOR = { google: 'Gemini', groq: 'Whisper' };
 function transcricao(m) {
   if (!m.transcricao) return '<div class="trans"><button class="link" type="button" data-trans="' + esc(m.id) + '">🎤 Transcrever</button><span class="muted small trans-msg"></span></div>';
   const i = m.transcricao_info || {}; const outro = i.provedor === 'google' ? 'groq' : 'google';
-  return `<div class="trans"><div>${wpp(m.transcricao)}</div><div class="muted small">${i.suspeito ? '⚠ pode estar inventada, confira o áudio · ' : ''}${MOTOR[i.provedor] || 'IA'} · pode ter erros · <button class="link" type="button" data-trans="${esc(m.id)}" data-refazer="${outro}">conferir com ${MOTOR[outro]}</button><span class="trans-msg"></span></div></div>`;
+  return `<div class="trans"><div>${wpp(m.transcricao)}</div><div class="muted small">${i.suspeito ? '⚠ pode estar inventada, confira o áudio · ' : ''}${MOTOR[i.provedor] || 'IA'} · pode ter erros · ${i.aviso ? esc(i.aviso) + ' · ' : ''}<button class="link" type="button" data-trans="${esc(m.id)}" data-refazer="${outro}">conferir com ${MOTOR[outro]}</button> · <button class="link" type="button" data-trans="${esc(m.id)}" data-refazer="${i.provedor || 'google'}">refazer</button><span class="trans-msg"></span></div></div>`;
 }
 function corpo(m, chatId) {
   const url = `/api/inbox/${enc(chatId)}/midia/${enc(m.id)}`; const x = m.meta || {};

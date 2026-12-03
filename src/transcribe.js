@@ -43,6 +43,8 @@ export function cleanTranscript(raw, segundos = null) {
   return { texto: t, semFala: false, suspeito };
 }
 
+const NOME = { google: 'Gemini', groq: 'Whisper' };
+const ENV = { google: 'GOOGLE_API_KEY', groq: 'GROQ_API_KEY' };
 const erroHttp = (status) => (status === 429 ? 'limite gratuito atingido (tente em alguns minutos)' : `HTTP ${status}`);
 
 export function createTranscriber({ keyFor, modelosGoogle = () => [], motores = ['google', 'groq'], fetchImpl = fetch, maxBytes = 15 * 1024 * 1024, log = () => {} }) {
@@ -68,7 +70,7 @@ export function createTranscriber({ keyFor, modelosGoogle = () => [], motores = 
     form.append('language', 'pt');
     form.append('temperature', '0');
     form.append('response_format', 'json');
-    form.append('prompt', `Transportadora Campinense. ${VOCAB.join(', ')}.`.slice(0, 600));
+    form.append('prompt', 'Áudio de WhatsApp de um cliente de transportadora, em português do Brasil, falando de coleta, nota fiscal, frete e entrega.'); // frase natural: lista de termos enviesava o Whisper
     const res = await fetchImpl('https://api.groq.com/openai/v1/audio/transcriptions', { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: form, redirect: 'error', signal: AbortSignal.timeout(90_000) });
     if (!res.ok) throw new Error(erroHttp(res.status));
     const j = await res.json().catch(() => null);
@@ -87,9 +89,12 @@ export function createTranscriber({ keyFor, modelosGoogle = () => [], motores = 
       if (data.length > maxBytes) throw new Error(`áudio maior que ${Math.round(maxBytes / 1048576)} MB`);
       const fmt = sniffAudio(data, mimetype);
       const audio = { data, mime: fmt.mime, ext: fmt.ext };
-      const ordem = (motor ? [motor] : motores).filter((m) => motores.includes(m) && keyFor(m));
-      if (!ordem.length) throw new Error('Nenhum motor de transcrição configurado (precisa de GOOGLE_API_KEY ou GROQ_API_KEY)');
+      const pedidos = motor ? [motor] : motores;
+      const ordem = pedidos.filter((m) => motores.includes(m) && keyFor(m));
+      const semChave = pedidos.filter((m) => !keyFor(m)).map((m) => `${NOME[m]} não configurado (falta ${ENV[m]})`);
+      if (!ordem.length) throw new Error(motor ? `${NOME[motor]} não está disponível: ${semChave[0] || 'motor desligado em TRANSCRICAO_MOTORES'}` : 'Nenhum motor de transcrição configurado (precisa de GOOGLE_API_KEY ou GROQ_API_KEY)');
       const falhas = [];
+      const avisos = [...semChave];
       for (const m of ordem) {
         const key = keyFor(m);
         const modelos = m === 'google' ? [...new Set([...modelosGoogle(), 'gemini-3.1-flash-lite', 'gemini-2.5-flash'].filter(Boolean))].slice(0, 4) : ['whisper-large-v3', 'whisper-large-v3-turbo'];
@@ -97,10 +102,11 @@ export function createTranscriber({ keyFor, modelosGoogle = () => [], motores = 
           try {
             const bruto = m === 'google' ? await viaGoogle(audio, key, model) : await viaGroq(audio, key, model);
             const r = cleanTranscript(bruto, segundos);
-            return { ...r, provedor: m, modelo: model };
+            return { ...r, provedor: m, modelo: model, aviso: avisos.length ? avisos.join('; ') : null };
           } catch (e) {
             const msg = String(e.message).replace(/\s+/g, ' ').slice(0, 120);
             falhas.push(`${m}/${model}: ${msg}`);
+            if (!avisos.some((a) => a.startsWith(NOME[m]))) avisos.push(`${NOME[m]} falhou (${msg})`);
             log(`transcrição: ${m}/${model} falhou (${msg})`);
             if (/limite gratuito/.test(msg) && m === 'groq') break; // mesma cota para os dois modelos do Groq
           }

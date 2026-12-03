@@ -182,9 +182,9 @@ export function createApp({ config, db, wa, ssw, rastreio = { configured: false 
       let r;
       try { r = await transcriber.transcribe({ data, mimetype: m.meta?.mimetype, segundos: m.meta?.seconds || null, motor }); } catch (e) { return res.status(502).json({ erro: e.message }); }
       const texto = r.semFala ? '[sem fala]' : r.texto;
-      db.saveTranscricao(req.chat.id, m.id, { texto, provedor: r.provedor, modelo: r.modelo, suspeito: r.suspeito, por: req.user });
+      db.saveTranscricao(req.chat.id, m.id, { texto, provedor: r.provedor, modelo: r.modelo, suspeito: r.suspeito, aviso: r.aviso, por: req.user });
       db.audit(req.user, 'transcreveu_audio', `${r.provedor} · ${req.chat.id.split('@')[0].slice(-4)} · #${m.id.slice(-6)}`);
-      res.json({ texto, provedor: r.provedor, modelo: r.modelo, suspeito: r.suspeito });
+      res.json({ texto, provedor: r.provedor, modelo: r.modelo, suspeito: r.suspeito, aviso: r.aviso || null });
     } finally { transcrevendo.delete(m.id); }
   }));
   // Foto de perfil: o servidor busca a imagem (só de hosts do WhatsApp/Uazapi, sem seguir redirecionamentos) e entrega à tela logada.
